@@ -125,7 +125,10 @@ python data/generate.py --me your.email@example.com
 python -m pytest
 python research/compare.py
 python -c "from assistant import answer; print(answer('How many casual leaves do I get in a year?'))"
+uvicorn app.main:app --reload    # Web UI at http://127.0.0.1:8000
 ```
+
+To deploy as a single Render web service (see `render.yaml`), use `uvicorn app.main:app --host 0.0.0.0 --port $PORT` with health check `/api/health` (and either `HANDBOOK_SEED_EMAIL` at build time or `HANDBOOK_PATH` pointing to a Render Secret File).
 
 ### What was hard
 

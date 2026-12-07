@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HR Policy Assistant</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <div>
+        <h1>HR Policy Assistant</h1>
+        <p class="subtitle">Answers strictly from the active employee handbook with section citations.</p>
+      </div>
+      <div id="status-badge" class="status-badge status-loading" aria-live="polite">
+        Checking handbook...
+      </div>
+    </div>
+  </header>
+
+  <main class="container layout">
+    <section class="primary-column" aria-label="Ask HR policy question">
+      <div class="card">
+        <form id="ask-form" novalidate>
+          <label for="question-input" class="field-label">Ask a policy question</label>
+          <textarea
+            id="question-input"
+            name="question"
+            rows="3"
+            maxlength="2000"
+            placeholder="Example: How many days of leave do employees get, or what does WFH stand for?"
+          ></textarea>
+          <div class="form-footer">
+            <span id="char-count" class="char-count">0 / 2000</span>
+            <div class="button-group">
+              <button type="button" id="clear-btn" class="btn btn-secondary">Clear</button>
+              <button type="submit" id="ask-btn" class="btn btn-primary">Ask Assistant</button>
+            </div>
+          </div>
+        </form>
+
+        <div id="quick-prompts-wrap" class="quick-prompts-wrap" hidden>
+          <span class="quick-label">Try a section topic:</span>
+          <div id="quick-prompts" class="quick-prompts"></div>
+        </div>
+      </div>
+
+      <div id="error-banner" class="alert alert-error" role="alert" hidden></div>
+
+      <article id="answer-card" class="card answer-card" aria-live="polite" hidden>
+        <div class="answer-header">
+          <span id="answer-status" class="pill"></span>
+          <span id="answer-section" class="section-pill"></span>
+        </div>
+        <p id="answer-question-echo" class="question-echo"></p>
+        <p id="answer-text" class="answer-text"></p>
+      </article>
+
+      <section class="card history-card" aria-label="Session question history">
+        <div class="section-head">
+          <h2>Session History</h2>
+          <button type="button" id="clear-history-btn" class="btn-link" hidden>Clear history</button>
+        </div>
+        <p id="history-empty" class="muted">Questions you ask in this session will appear here.</p>
+        <ul id="history-list" class="history-list"></ul>
+      </section>
+    </section>
+
+    <aside class="sidebar" aria-label="Covered handbook sections">
+      <div class="card topics-card">
+        <div class="section-head">
+          <h2>Covered Topics</h2>
+          <span id="topics-count" class="muted"></span>
+        </div>
+        <label for="topic-filter" class="sr-only">Filter covered sections</label>
+        <input
+          id="topic-filter"
+          type="search"
+          class="topic-filter"
+          placeholder="Filter sections..."
+          autocomplete="off"
+        />
+        <p id="topics-empty" class="muted" hidden>No matching sections found.</p>
+        <ul id="topics-list" class="topics-list"></ul>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <p>Superseded policies are excluded automatically. Uncovered questions direct you to HR.</p>
+    </div>
+  </footer>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
