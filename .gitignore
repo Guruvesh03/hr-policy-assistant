@@ -1,0 +1,14 @@
+*.pdf
+.agents/
+skills-lock.json
+.venv/
+venv/
+.env
+*.env
+*.key
+*.pem
+__pycache__/
+.pytest_cache/
+.DS_Store
+.idea/
+.vscode/
