@@ -1,10 +1,11 @@
-"""Thread-safe service wrapper around assistant.qa without duplicating retrieval logic."""
+"""Thread-safe service wrapper around assistant.qa and assistant.retrieval."""
 from __future__ import annotations
 
 import re
 import threading
 
 from assistant.qa import answer, load_handbook
+from assistant.retrieval import parse_sections
 
 _ASSISTANT_LOCK = threading.Lock()
 
@@ -13,18 +14,29 @@ class HandbookUnavailableError(RuntimeError):
     """Raised when the configured HR handbook file cannot be loaded."""
 
 
-def check_handbook_ready() -> bool:
-    """Return True if the active $HANDBOOK_PATH file exists and can be read."""
+class SectionNotFoundError(LookupError):
+    """Raised when a requested handbook section ID does not exist or is superseded."""
+
+
+def _load_handbook_text() -> str:
+    """Read active handbook text safely and hide filesystem paths on errors."""
     try:
         with _ASSISTANT_LOCK:
-            text = load_handbook()
-    except FileNotFoundError:
+            return load_handbook()
+    except FileNotFoundError as exc:
+        raise HandbookUnavailableError("HR handbook is currently unavailable.") from exc
+
+
+def check_handbook_ready() -> bool:
+    """Return True if the active $HANDBOOK_PATH file exists and is non-empty."""
+    try:
+        return bool(_load_handbook_text().strip())
+    except HandbookUnavailableError:
         return False
-    return bool(text.strip())
 
 
 def ask_policy_assistant(question: str) -> dict[str, str | None]:
-    """Call assistant.qa.answer() safely and hide filesystem paths on missing files."""
+    """Call assistant.qa.answer() safely under a thread lock."""
     try:
         with _ASSISTANT_LOCK:
             result = answer(question)
@@ -36,80 +48,65 @@ def ask_policy_assistant(question: str) -> dict[str, str | None]:
     }
 
 
-def _is_superseded_block(heading: str, intro: str) -> bool:
-    combined = f"{heading}\n{intro}".lower()
-    return "superseded" in combined or "no longer in force" in combined
-
-
-def get_handbook_structure() -> dict:
-    """Parse active chapters and sections from the current handbook for UI navigation."""
-    try:
-        with _ASSISTANT_LOCK:
-            text = load_handbook()
-    except FileNotFoundError as exc:
-        raise HandbookUnavailableError("HR handbook is currently unavailable.") from exc
-
+def _extract_doc_header_and_chapters(text: str) -> tuple[str, str, dict[str, str]]:
+    """Extract document title, subtitle, and chapter-number-to-title map."""
     doc_title = "Employee Handbook"
     subtitle = ""
-    chapters: list[dict] = []
-    cur_chapter: dict | None = None
-    cur_sec: dict | None = None
-
-    def flush_sec() -> None:
-        if cur_sec is None or cur_chapter is None:
-            return
-        body = "\n".join(cur_sec["lines"]).strip()
-        intro = "\n".join(cur_chapter["intro_lines"]).strip()
-        if not _is_superseded_block(f"{cur_chapter['heading']} {cur_sec['section']}", intro):
-            cur_chapter["sections"].append({
-                "id": cur_sec["id"],
-                "title": cur_sec["title"],
-                "section": cur_sec["section"],
-                "body": body,
-            })
-
-    def flush_chapter() -> None:
-        flush_sec()
-        if cur_chapter is None or not cur_chapter["sections"]:
-            return
-        intro = "\n".join(cur_chapter["intro_lines"]).strip()
-        if _is_superseded_block(cur_chapter["heading"], intro):
-            return
-        chapters.append({
-            "number": cur_chapter["number"],
-            "title": cur_chapter["title"],
-            "intro": intro,
-            "sections": cur_chapter["sections"],
-        })
+    chapters: dict[str, str] = {}
+    saw_h2 = False
 
     for line in text.splitlines():
-        s = line.strip()
-        if s.startswith("# ") and doc_title == "Employee Handbook":
-            doc_title = s[2:].strip()
+        stripped = line.strip()
+        if stripped.startswith("# ") and doc_title == "Employee Handbook":
+            doc_title = stripped[2:].strip()
             continue
-        h2 = re.match(r"^##\s+(.+)$", s)
-        h3 = re.match(r"^###\s+(([A-Z]\.\d+|\d+\.\d+)\s+(.+))$", s)
+        h2 = re.match(r"^##\s+(.+)$", stripped)
         if h2:
-            flush_chapter()
-            cur_sec = None
-            raw_h2 = h2.group(1).strip()
-            if raw_h2.lower() == "contents":
-                cur_chapter = None
-                continue
-            m_num = re.match(r"^(\d+)\.\s+(.+)$", raw_h2)
-            num, ctitle = (m_num.group(1), m_num.group(2)) if m_num else ("", raw_h2)
-            cur_chapter = {"number": num, "title": ctitle, "heading": raw_h2, "intro_lines": [], "sections": []}
+            saw_h2 = True
+            raw = h2.group(1).strip()
+            m_num = re.match(r"^(\d+)\.\s+(.+)$", raw)
+            if m_num:
+                chapters[m_num.group(1)] = m_num.group(2).strip()
             continue
-        if h3 and cur_chapter is not None:
-            flush_sec()
-            cur_sec = {"id": h3.group(2).strip(), "section": h3.group(1).strip(), "title": h3.group(3).strip(), "lines": []}
-            continue
-        if cur_sec is not None:
-            cur_sec["lines"].append(line)
-        elif cur_chapter is not None:
-            cur_chapter["intro_lines"].append(line)
-        elif s and not subtitle and not cur_chapter and chapters == []:
-            subtitle = s
+        if stripped and not saw_h2 and not subtitle:
+            subtitle = stripped
+    return doc_title, subtitle, chapters
 
-    flush_chapter()
-    return {"title": doc_title, "subtitle": subtitle, "chapters": chapters}
+
+def _attach_chapter_meta(sec: dict, chapters: dict[str, str]) -> dict:
+    """Attach chapter metadata to one section dict produced by retrieval.parse_sections."""
+    sec_id = sec["id"]
+    ch_num = sec_id.split(".", 1)[0] if "." in sec_id else ""
+    ch_title = chapters.get(ch_num, "Appendix" if ch_num.isalpha() else "General")
+    return {
+        "id": sec_id,
+        "title": sec["title"],
+        "section": sec["section"],
+        "chapter_number": ch_num,
+        "chapter_title": ch_title,
+        "body": sec["full_body"] if sec["full_body"] else sec["body"],
+    }
+
+
+def get_handbook_sections() -> dict:
+    """Return active section metadata derived directly from retrieval.parse_sections."""
+    text = _load_handbook_text()
+    doc_title, subtitle, chapters = _extract_doc_header_and_chapters(text)
+    sections, _ = parse_sections(text)
+    meta_list = [
+        {k: v for k, v in _attach_chapter_meta(sec, chapters).items() if k != "body"}
+        for sec in sections
+    ]
+    return {"title": doc_title, "subtitle": subtitle, "sections": meta_list}
+
+
+def get_handbook_section_detail(section_id: str) -> dict:
+    """Return one active section's content derived from retrieval.parse_sections."""
+    text = _load_handbook_text()
+    _, _, chapters = _extract_doc_header_and_chapters(text)
+    sections, _ = parse_sections(text)
+    target = section_id.strip()
+    for sec in sections:
+        if sec["id"].lower() == target.lower():
+            return _attach_chapter_meta(sec, chapters)
+    raise SectionNotFoundError("Section not found.")

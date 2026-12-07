@@ -1,19 +1,36 @@
-"""Read-only handbook navigation endpoint."""
+"""Read-only handbook navigation endpoints backed by retrieval.parse_sections."""
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
 
-from app.schemas.handbook import HandbookResponse
-from app.services.assistant_service import HandbookUnavailableError, get_handbook_structure
+from app.schemas.handbook import HandbookSectionDetail, HandbookSectionsResponse
+from app.services.assistant_service import (
+    HandbookUnavailableError,
+    SectionNotFoundError,
+    get_handbook_section_detail,
+    get_handbook_sections,
+)
 
-router = APIRouter(prefix="/api", tags=["handbook"])
+router = APIRouter(prefix="/api/handbook", tags=["handbook"])
 
 
-@router.get("/handbook", response_model=HandbookResponse)
-def read_handbook() -> HandbookResponse:
-    """Return active chapters and sections parsed from $HANDBOOK_PATH."""
+@router.get("/sections", response_model=HandbookSectionsResponse)
+def list_handbook_sections() -> HandbookSectionsResponse:
+    """Return active chapter and section metadata from the configured handbook."""
     try:
-        data = get_handbook_structure()
+        data = get_handbook_sections()
     except HandbookUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    return HandbookResponse(**data)
+    return HandbookSectionsResponse(**data)
+
+
+@router.get("/sections/{section_id}", response_model=HandbookSectionDetail)
+def get_handbook_section(section_id: str) -> HandbookSectionDetail:
+    """Return full content for one active handbook section ID."""
+    try:
+        data = get_handbook_section_detail(section_id)
+    except HandbookUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except SectionNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return HandbookSectionDetail(**data)

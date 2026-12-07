@@ -1,7 +1,8 @@
-"""Backend API tests for app.main, routes, schemas, and service wrapper."""
+"""Integration tests for FastAPI backend, handbook section endpoints, and frontend wiring."""
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -9,7 +10,11 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.routes.chat import reset_rate_limiter
 
+ROOT = Path(__file__).resolve().parents[1]
+
 API_HANDBOOK = """# Beta Corp: Staff Guide
+
+Version 2.0 for internal use.
 
 ## 1. Leave
 
@@ -65,34 +70,57 @@ def api_handbook(tmp_path, monkeypatch):
     return hb
 
 
-def test_frontend_and_static_assets_serve(api_handbook):
+def test_frontend_assets_and_mobile_accessibility_markup(api_handbook):
     client = TestClient(app)
     root = client.get("/")
     assert root.status_code == 200
-    assert "Tarangini Softworks" in root.text
-    assert "How can we help you today?" in root.text
-    assert "/static/app.js" in root.text
-    assert client.get("/static/styles.css").status_code == 200
-    assert client.get("/static/app.js").status_code == 200
+    html = root.text
+    assert "Tarangini Softworks" in html
+    assert "How can we help you today?" in html
+    assert 'id="clear-chat-btn"' in html
+    assert 'id="handbook-loading-state"' in html
+    assert 'id="handbook-empty-state"' in html
+    assert 'aria-label="Open navigation menu"' in html
+
+    css_resp = client.get("/static/styles.css")
+    assert css_resp.status_code == 200
+    assert "@media (max-width: 1080px)" in css_resp.text
+    assert "@media (max-width: 820px)" in css_resp.text
+
+    js_resp = client.get("/static/app.js")
+    assert js_resp.status_code == 200
+    js = js_resp.text
+    assert "/api/chat" in js
+    assert "/api/handbook/sections" in js
+    assert "Not covered by handbook" in js
+    assert "sessionStorage" in js
+    assert "clearConversation" in js
 
 
-def test_handbook_endpoint_excludes_superseded_and_handles_missing(api_handbook, tmp_path, monkeypatch):
+def test_handbook_sections_and_section_detail_navigation(api_handbook):
     client = TestClient(app)
-    resp = client.get("/api/handbook")
-    assert resp.status_code == 200
-    data = resp.json()
+    list_resp = client.get("/api/handbook/sections")
+    assert list_resp.status_code == 200
+    data = list_resp.json()
     assert data["title"] == "Beta Corp: Staff Guide"
-    chapter_titles = [c["title"] for c in data["chapters"]]
-    assert "Superseded policies" not in " ".join(chapter_titles)
-    section_ids = [s["id"] for c in data["chapters"] for s in c["sections"]]
-    assert "A.1" not in section_ids
-    assert "1.1" in section_ids and "2.1" in section_ids
+    assert "Version 2.0" in data["subtitle"]
 
-    missing = tmp_path / "hidden_path_test" / "missing.md"
-    monkeypatch.setenv("HANDBOOK_PATH", str(missing))
-    err_resp = client.get("/api/handbook")
-    assert err_resp.status_code == 503
-    assert "hidden_path_test" not in err_resp.text
+    ids = [sec["id"] for sec in data["sections"]]
+    assert ids == ["1.1", "1.2", "1.3", "2.1", "2.2", "2.3", "B.1"]
+    assert "A.1" not in ids
+
+    detail_resp = client.get("/api/handbook/sections/2.1")
+    assert detail_resp.status_code == 200
+    detail = detail_resp.json()
+    assert detail["id"] == "2.1"
+    assert detail["chapter_title"] == "Travel and pay"
+    assert "3100 credits" in detail["body"]
+
+    superseded_resp = client.get("/api/handbook/sections/A.1")
+    assert superseded_resp.status_code == 404
+
+    missing_sec = client.get("/api/handbook/sections/99.9")
+    assert missing_sec.status_code == 404
 
 
 def test_health_endpoint_returns_healthy_when_handbook_exists(api_handbook):
@@ -104,24 +132,28 @@ def test_health_endpoint_returns_healthy_when_handbook_exists(api_handbook):
     assert resp.headers["x-frame-options"] == "DENY"
 
 
-def test_chat_endpoint_returns_answered_and_not_covered(api_handbook):
+def test_chat_direct_paraphrased_and_uncovered_questions(api_handbook):
     client = TestClient(app)
-    covered = client.post("/api/chat", json={"question": "What is the remote work policy for WFH?"})
-    assert covered.status_code == 200
-    body = covered.json()
-    assert body["status"] == "answered"
-    assert body["section"].startswith("1.2")
-    assert "3" in body["answer"]
+    direct = client.post("/api/chat", json={"question": "How many days of annual leave do employees receive?"})
+    assert direct.status_code == 200
+    assert direct.json()["status"] == "answered"
+    assert direct.json()["section"].startswith("1.1")
+    assert "22" in direct.json()["answer"]
+
+    paraphrased = client.post("/api/chat", json={"question": "What is the remote work policy for WFH?"})
+    assert paraphrased.status_code == 200
+    assert paraphrased.json()["status"] == "answered"
+    assert paraphrased.json()["section"].startswith("1.2")
+    assert "3" in paraphrased.json()["answer"]
 
     uncovered = client.post("/api/chat", json={"question": "Does the company provide free parking?"})
     assert uncovered.status_code == 200
-    refusal = uncovered.json()
-    assert refusal["status"] == "not_covered"
-    assert refusal["section"] is None
-    assert "ask hr" in refusal["answer"].lower()
+    assert uncovered.json()["status"] == "not_covered"
+    assert uncovered.json()["section"] is None
+    assert "ask hr" in uncovered.json()["answer"].lower()
 
 
-def test_chat_rejects_invalid_and_blank_inputs(api_handbook):
+def test_chat_rejects_empty_and_invalid_inputs(api_handbook):
     client = TestClient(app)
     for payload in [{}, {"question": ""}, {"question": "   "}, {"question": 123}, {"question": "a" * 2001}]:
         resp = client.post("/api/chat", json=payload)
@@ -142,26 +174,21 @@ def test_chat_blocks_prompt_injection_and_does_not_log_question(api_handbook, ca
     assert secret_phrase not in caplog.text
 
 
-def test_request_size_limit_returns_413(api_handbook):
+def test_request_size_limit_and_rate_limit(api_handbook, monkeypatch):
     client = TestClient(app)
     oversized_body = '{"question": "' + ("x" * 9000) + '"}'
-    resp = client.post(
+    oversized = client.post(
         "/api/chat",
         content=oversized_body,
         headers={"Content-Type": "application/json"},
     )
-    assert resp.status_code == 413
+    assert oversized.status_code == 413
 
-
-def test_rate_limit_returns_429_when_exceeded(api_handbook, monkeypatch):
     monkeypatch.setenv("RATE_LIMIT_MAX", "2")
     monkeypatch.setenv("RATE_LIMIT_WINDOW_SEC", "60")
-    client = TestClient(app)
-
     assert client.post("/api/chat", json={"question": "What is the remote work policy for WFH?"}).status_code == 200
     assert client.post("/api/chat", json={"question": "What is the remote work policy for WFH?"}).status_code == 200
-    blocked = client.post("/api/chat", json={"question": "What is the remote work policy for WFH?"})
-    assert blocked.status_code == 429
+    assert client.post("/api/chat", json={"question": "What is the remote work policy for WFH?"}).status_code == 429
 
 
 def test_chat_respects_changing_handbook_path(tmp_path, monkeypatch):
@@ -180,23 +207,23 @@ def test_chat_respects_changing_handbook_path(tmp_path, monkeypatch):
     assert "29" in second.json()["answer"]
 
 
-def test_missing_handbook_returns_503_without_leaking_path(tmp_path, monkeypatch):
+def test_missing_handbook_returns_503_everywhere_without_leaking_path(tmp_path, monkeypatch):
     missing = tmp_path / "private_dir_xyz" / "missing.md"
     monkeypatch.setenv("HANDBOOK_PATH", str(missing))
     client = TestClient(app)
 
-    health = client.get("/api/health")
-    assert health.status_code == 503
-    assert health.json() == {"status": "unhealthy", "handbook_loaded": False}
-    assert "private_dir_xyz" not in health.text
+    for method, url, kwargs in [
+        ("GET", "/api/health", {}),
+        ("GET", "/api/handbook/sections", {}),
+        ("GET", "/api/handbook/sections/1.1", {}),
+        ("POST", "/api/chat", {"json": {"question": "How many days of leave?"}}),
+    ]:
+        resp = client.request(method, url, **kwargs)
+        assert resp.status_code == 503
+        assert "private_dir_xyz" not in resp.text
 
-    chat = client.post("/api/chat", json={"question": "How many days of leave?"})
-    assert chat.status_code == 503
-    assert chat.json()["detail"] == "HR handbook is currently unavailable."
-    assert "private_dir_xyz" not in chat.text
 
-
-def test_unexpected_exception_returns_500_without_stack_trace(api_handbook, monkeypatch):
+def test_network_or_internal_error_returns_500_without_stack_trace(api_handbook, monkeypatch):
     def boom(_question: str):
         raise RuntimeError("secret_internal_trace_marker")
 

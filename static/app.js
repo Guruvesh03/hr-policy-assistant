@@ -1,5 +1,7 @@
 "use strict";
 
+const SESSION_KEY = "hr_assistant_session_chat";
+
 const VIEW_META = {
   assistant: {
     breadcrumb: "Assistant",
@@ -33,6 +35,7 @@ const breadcrumbCurrent = document.getElementById("breadcrumb-current");
 const pageTitle = document.getElementById("page-title");
 const pageSubtitle = document.getElementById("page-subtitle");
 
+const clearChatBtn = document.getElementById("clear-chat-btn");
 const sidebarStatusDot = document.getElementById("sidebar-status-dot");
 const sidebarStatusText = document.getElementById("sidebar-status-text");
 const headerHandbookPill = document.getElementById("header-handbook-pill");
@@ -43,6 +46,7 @@ const toggleInfoBtn = document.getElementById("toggle-info-btn");
 const closeInfoBtn = document.getElementById("close-info-btn");
 const infoSourceTitle = document.getElementById("info-source-title");
 const infoSourceSubtitle = document.getElementById("info-source-subtitle");
+const infoTopicsSkeleton = document.getElementById("info-topics-skeleton");
 const infoTopicsEmpty = document.getElementById("info-topics-empty");
 const infoTopicsList = document.getElementById("info-topics-list");
 
@@ -56,16 +60,23 @@ const suggestedCards = Array.from(document.querySelectorAll(".suggested-card"));
 
 const handbookSearch = document.getElementById("handbook-search");
 const handbookMatchCount = document.getElementById("handbook-match-count");
+const handbookLoadingState = document.getElementById("handbook-loading-state");
 const handbookEmptyState = document.getElementById("handbook-empty-state");
 const handbookEmptyTitle = document.getElementById("handbook-empty-title");
 const handbookEmptyDesc = document.getElementById("handbook-empty-desc");
+const retryHandbookBtn = document.getElementById("retry-handbook-btn");
 const handbookBrowser = document.getElementById("handbook-browser");
 const handbookToc = document.getElementById("handbook-toc");
 const handbookReader = document.getElementById("handbook-reader");
 
-let isSending = false;
-let handbookData = null;
+let requestQueue = [];
+let activeRequest = false;
+let lastSubmittedQuestion = "";
+let sessionMessages = [];
+
+let handbookMeta = null;
 let selectedSectionId = null;
+let sectionLoadSeq = 0;
 
 function createEl(tag, className, text) {
   const el = document.createElement(tag);
@@ -80,6 +91,27 @@ function createEl(tag, className, text) {
 
 function nowTime() {
   return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function saveSessionMessages() {
+  try {
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify(sessionMessages));
+  } catch (_err) {
+    // Ignore storage quota or restricted-mode errors.
+  }
+}
+
+function loadSessionMessages() {
+  try {
+    const raw = sessionStorage.getItem(SESSION_KEY);
+    if (!raw) {
+      return [];
+    }
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_err) {
+    return [];
+  }
 }
 
 function setMobileNavOpen(open) {
@@ -109,11 +141,17 @@ function setActiveView(viewName) {
     sec.hidden = !active;
   }
 
+  updateClearButtonState();
   setMobileNavOpen(false);
 }
 
+function updateClearButtonState() {
+  const inAssistant = viewSections.assistant.classList.contains("is-active");
+  clearChatBtn.hidden = !(inAssistant && sessionMessages.length > 0);
+}
+
 function updateSendButtonState() {
-  sendBtn.disabled = isSending || !questionInput.value.trim();
+  sendBtn.disabled = activeRequest || !questionInput.value.trim();
 }
 
 function autoResizeInput() {
@@ -125,104 +163,196 @@ function scrollToBottom() {
   chatScroll.scrollTop = chatScroll.scrollHeight;
 }
 
-function appendUserMessage(text) {
+function extractSectionId(sectionText) {
+  if (!sectionText) {
+    return null;
+  }
+  const match = String(sectionText).match(/\b([A-Z]\.\d+|\d+\.\d+)\b/);
+  return match ? match[1] : null;
+}
+
+function renderMessageElement(msg) {
+  if (msg.role === "user") {
+    const row = createEl("div", "message-row is-user");
+    row.append(
+      createEl("div", "message-bubble", msg.text),
+      createEl("div", "message-footer", msg.time)
+    );
+    return row;
+  }
+
+  if (msg.role === "error") {
+    const row = createEl("div", "message-row is-assistant is-error");
+    const bubble = createEl("div", "message-bubble", msg.text);
+    const retry = createEl("button", "retry-btn", "Retry");
+    retry.type = "button";
+    retry.addEventListener("click", () => {
+      sessionMessages = sessionMessages.filter((item) => item !== msg);
+      row.remove();
+      saveSessionMessages();
+      enqueueQuestion(msg.failedQuestion, false);
+    });
+    row.append(bubble, retry, createEl("div", "message-footer", msg.time));
+    return row;
+  }
+
+  const notCovered = msg.status === "not_covered" || !msg.section;
+  const row = createEl(
+    "div",
+    notCovered ? "message-row is-assistant is-not-covered" : "message-row is-assistant"
+  );
+  const bubble = createEl("div", "message-bubble", msg.text);
+  const footer = createEl("div", "message-footer");
+
+  if (notCovered) {
+    footer.appendChild(
+      createEl("span", "source-tag is-not-covered", "Not covered by handbook — Contact HR")
+    );
+  } else {
+    const sid = extractSectionId(msg.section);
+    if (sid) {
+      const linkBtn = createEl("button", "source-tag source-tag-link", `Source: ${msg.section}`);
+      linkBtn.type = "button";
+      linkBtn.setAttribute("aria-label", `Open section ${msg.section} in Employee Handbook`);
+      linkBtn.addEventListener("click", () => {
+        setActiveView("handbook");
+        selectHandbookSection(sid);
+      });
+      footer.appendChild(linkBtn);
+    } else {
+      footer.appendChild(createEl("span", "source-tag", `Source: ${msg.section}`));
+    }
+  }
+
+  footer.appendChild(createEl("span", "", msg.time));
+  row.append(bubble, footer);
+  return row;
+}
+
+function renderAllSessionMessages() {
+  messagesList.replaceChildren();
+  if (!sessionMessages.length) {
+    welcomeState.hidden = false;
+    messagesList.hidden = true;
+    updateClearButtonState();
+    return;
+  }
+
   welcomeState.hidden = true;
   messagesList.hidden = false;
+  for (const msg of sessionMessages) {
+    messagesList.appendChild(renderMessageElement(msg));
+  }
+  updateClearButtonState();
+  scrollToBottom();
+}
 
-  const row = createEl("div", "message-row is-user");
-  const bubble = createEl("div", "message-bubble", text);
-  const footer = createEl("div", "message-footer", nowTime());
-  row.append(bubble, footer);
-  messagesList.appendChild(row);
+function appendMessageRecord(record) {
+  sessionMessages.push(record);
+  saveSessionMessages();
+  welcomeState.hidden = true;
+  messagesList.hidden = false;
+  messagesList.appendChild(renderMessageElement(record));
+  updateClearButtonState();
   scrollToBottom();
 }
 
 function appendLoadingBubble() {
   const row = createEl("div", "message-row is-assistant");
   const bubble = createEl("div", "message-bubble loading-bubble");
-  const spinner = createEl("span", "spinner");
-  const label = createEl("span", "", "Searching handbook...");
-  bubble.append(spinner, label);
+  bubble.append(createEl("span", "spinner"), createEl("span", "", "Searching handbook..."));
   row.appendChild(bubble);
   messagesList.appendChild(row);
+  messagesList.setAttribute("aria-busy", "true");
   scrollToBottom();
   return row;
 }
 
-function appendAssistantResponse(data) {
-  const notCovered = data.status === "not_covered" || !data.section;
-  const row = createEl(
-    "div",
-    notCovered ? "message-row is-assistant is-not-covered" : "message-row is-assistant"
-  );
-  const bubble = createEl("div", "message-bubble", data.answer);
-  const footer = createEl("div", "message-footer");
-
-  const badge = createEl(
-    "span",
-    notCovered ? "source-tag is-not-covered" : "source-tag",
-    notCovered ? "Not covered in handbook — Contact HR" : `Source: ${data.section}`
-  );
-  const time = createEl("span", "", nowTime());
-  footer.append(badge, time);
-  row.append(bubble, footer);
-  messagesList.appendChild(row);
-  scrollToBottom();
-}
-
-function appendErrorBubble(message, failedQuestion) {
-  const row = createEl("div", "message-row is-assistant is-error");
-  const bubble = createEl("div", "message-bubble", message);
-  const retry = createEl("button", "retry-btn", "Retry");
-  retry.type = "button";
-  retry.addEventListener("click", () => {
-    row.remove();
-    sendQuestion(failedQuestion, false);
-  });
-  const footer = createEl("div", "message-footer", nowTime());
-  row.append(bubble, retry, footer);
-  messagesList.appendChild(row);
-  scrollToBottom();
-}
-
-async function sendQuestion(rawQuestion, echoUser = true) {
-  const question = rawQuestion.trim();
-  if (!question || isSending) {
+async function processQueue() {
+  if (activeRequest || !requestQueue.length) {
     return;
   }
 
-  isSending = true;
+  const nextItem = requestQueue.shift();
+  activeRequest = true;
   updateSendButtonState();
-
-  if (echoUser) {
-    appendUserMessage(question);
-    questionInput.value = "";
-    autoResizeInput();
-  }
 
   const loadingRow = appendLoadingBubble();
   try {
     const resp = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question }),
+      body: JSON.stringify({ question: nextItem.question }),
     });
     const payload = await resp.json().catch(() => ({}));
     loadingRow.remove();
 
     if (!resp.ok) {
-      appendErrorBubble(payload.detail || "Unable to reach the HR assistant.", question);
-      return;
+      appendMessageRecord({
+        role: "error",
+        text: payload.detail || "Unable to reach the HR assistant.",
+        failedQuestion: nextItem.question,
+        time: nowTime(),
+      });
+    } else {
+      appendMessageRecord({
+        role: "assistant",
+        text: payload.answer || "",
+        section: payload.section || null,
+        status: payload.status || (payload.section ? "answered" : "not_covered"),
+        time: nowTime(),
+      });
     }
-    appendAssistantResponse(payload);
   } catch (_err) {
     loadingRow.remove();
-    appendErrorBubble("Network error while contacting the assistant.", question);
+    appendMessageRecord({
+      role: "error",
+      text: "Network error while contacting the assistant.",
+      failedQuestion: nextItem.question,
+      time: nowTime(),
+    });
   } finally {
-    isSending = false;
+    messagesList.setAttribute("aria-busy", "false");
+    activeRequest = false;
+    lastSubmittedQuestion = "";
     updateSendButtonState();
     questionInput.focus();
+    if (requestQueue.length) {
+      processQueue();
+    }
   }
+}
+
+function enqueueQuestion(rawQuestion, echoUser = true) {
+  const question = rawQuestion.trim();
+  if (!question) {
+    return;
+  }
+  if (activeRequest && question === lastSubmittedQuestion) {
+    return;
+  }
+
+  lastSubmittedQuestion = question;
+  if (echoUser) {
+    appendMessageRecord({ role: "user", text: question, time: nowTime() });
+    questionInput.value = "";
+    autoResizeInput();
+    updateSendButtonState();
+  }
+
+  requestQueue.push({ question });
+  processQueue();
+}
+
+function clearConversation() {
+  if (activeRequest) {
+    return;
+  }
+  requestQueue = [];
+  sessionMessages = [];
+  saveSessionMessages();
+  renderAllSessionMessages();
+  questionInput.focus();
 }
 
 function renderMarkdownBlocks(container, text) {
@@ -298,36 +428,100 @@ function renderMarkdownBlocks(container, text) {
   }
 }
 
-function renderHandbookReader(chapter, section) {
-  handbookReader.replaceChildren();
-  selectedSectionId = section.id;
-
-  const header = createEl("div", "reader-header");
-  const titleWrap = createEl("div");
-  const chRef = chapter.number ? `Chapter ${chapter.number}: ${chapter.title}` : chapter.title;
-  titleWrap.appendChild(createEl("div", "reader-ref", `${chRef} — Section ${section.id}`));
-  titleWrap.appendChild(createEl("h2", "reader-title", section.title));
-
-  const askBtn = createEl("button", "btn-outline", "Ask Assistant about this");
-  askBtn.type = "button";
-  askBtn.addEventListener("click", () => {
-    setActiveView("assistant");
-    sendQuestion(`What does the handbook say about ${section.title}?`);
-  });
-
-  header.append(titleWrap, askBtn);
-  handbookReader.appendChild(header);
-
-  const bodyWrap = createEl("div", "reader-body");
-  if (chapter.intro) {
-    renderMarkdownBlocks(bodyWrap, chapter.intro);
-  }
-  renderMarkdownBlocks(bodyWrap, section.body);
-  handbookReader.appendChild(bodyWrap);
+function renderReaderSkeleton() {
+  const wrap = createEl("div", "handbook-skeleton");
+  wrap.append(
+    createEl("div", "skeleton-line w-40"),
+    createEl("div", "skeleton-line w-85"),
+    createEl("div", "skeleton-line w-70"),
+    createEl("div", "skeleton-line w-60")
+  );
+  handbookReader.replaceChildren(wrap);
 }
 
-function renderHandbookToc(filterText) {
-  if (!handbookData || !handbookData.chapters.length) {
+async function selectHandbookSection(sectionId) {
+  selectedSectionId = sectionId;
+  for (const btn of handbookToc.querySelectorAll(".toc-section-btn")) {
+    btn.classList.toggle("is-selected", btn.dataset.sectionId === sectionId);
+  }
+
+  const seq = ++sectionLoadSeq;
+  renderReaderSkeleton();
+
+  try {
+    const resp = await fetch(`/api/handbook/sections/${encodeURIComponent(sectionId)}`);
+    if (seq !== sectionLoadSeq) {
+      return;
+    }
+    const detail = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const box = createEl("div", "empty-state");
+      box.append(
+        createEl("h2", "", "Section unavailable"),
+        createEl("p", "", detail.detail || "Could not load this section.")
+      );
+      handbookReader.replaceChildren(box);
+      return;
+    }
+
+    handbookReader.replaceChildren();
+    const header = createEl("div", "reader-header");
+    const titleWrap = createEl("div");
+    const chRef = detail.chapter_number
+      ? `Chapter ${detail.chapter_number}: ${detail.chapter_title}`
+      : detail.chapter_title;
+    titleWrap.append(
+      createEl("div", "reader-ref", `${chRef} — Section ${detail.id}`),
+      createEl("h2", "reader-title", detail.title)
+    );
+
+    const askBtn = createEl("button", "btn-outline", "Ask Assistant about this");
+    askBtn.type = "button";
+    askBtn.addEventListener("click", () => {
+      setActiveView("assistant");
+      enqueueQuestion(`What does the handbook say about ${detail.title}?`);
+    });
+
+    header.append(titleWrap, askBtn);
+    const bodyWrap = createEl("div", "reader-body");
+    renderMarkdownBlocks(bodyWrap, detail.body || "");
+    handbookReader.append(header, bodyWrap);
+  } catch (_err) {
+    if (seq !== sectionLoadSeq) {
+      return;
+    }
+    const box = createEl("div", "empty-state");
+    const retry = createEl("button", "btn-outline empty-retry-btn", "Retry");
+    retry.type = "button";
+    retry.addEventListener("click", () => selectHandbookSection(sectionId));
+    box.append(
+      createEl("h2", "", "Network error"),
+      createEl("p", "", "Could not load section content from the backend."),
+      retry
+    );
+    handbookReader.replaceChildren(box);
+  }
+}
+
+function groupByChapter(sections) {
+  const groups = [];
+  const byKey = new Map();
+  for (const sec of sections) {
+    const label = sec.chapter_number
+      ? `${sec.chapter_number}. ${sec.chapter_title}`
+      : sec.chapter_title;
+    if (!byKey.has(label)) {
+      const group = { label, sections: [] };
+      byKey.set(label, group);
+      groups.push(group);
+    }
+    byKey.get(label).sections.push(sec);
+  }
+  return groups;
+}
+
+function renderHandbookToc(filterText, autoSelect = false) {
+  if (!handbookMeta || !handbookMeta.sections.length) {
     handbookBrowser.hidden = true;
     handbookEmptyState.hidden = false;
     return;
@@ -338,30 +532,30 @@ function renderHandbookToc(filterText) {
   handbookToc.replaceChildren();
 
   const query = filterText.trim().toLowerCase();
+  const groups = groupByChapter(handbookMeta.sections);
   let matchCount = 0;
-  let firstMatch = null;
-  let selectedFound = null;
+  let firstSectionId = null;
+  let selectedVisible = false;
 
-  for (const ch of handbookData.chapters) {
-    const chLabel = ch.number ? `${ch.number}. ${ch.title}` : ch.title;
-    const chMatches = chLabel.toLowerCase().includes(query);
-    const matchingSections = ch.sections.filter(
-      (sec) => !query || chMatches || sec.section.toLowerCase().includes(query)
+  for (const grp of groups) {
+    const grpMatches = grp.label.toLowerCase().includes(query);
+    const matching = grp.sections.filter(
+      (sec) => !query || grpMatches || sec.section.toLowerCase().includes(query)
     );
-    if (!matchingSections.length) {
+    if (!matching.length) {
       continue;
     }
 
-    const group = createEl("div", "toc-chapter");
-    group.appendChild(createEl("div", "toc-chapter-title", chLabel));
+    const div = createEl("div", "toc-chapter");
+    div.appendChild(createEl("div", "toc-chapter-title", grp.label));
 
-    for (const sec of matchingSections) {
+    for (const sec of matching) {
       matchCount += 1;
-      if (!firstMatch) {
-        firstMatch = { chapter: ch, section: sec };
+      if (!firstSectionId) {
+        firstSectionId = sec.id;
       }
       if (sec.id === selectedSectionId) {
-        selectedFound = { chapter: ch, section: sec };
+        selectedVisible = true;
       }
       const btn = createEl(
         "button",
@@ -369,55 +563,52 @@ function renderHandbookToc(filterText) {
         sec.section
       );
       btn.type = "button";
-      btn.addEventListener("click", () => {
-        selectedSectionId = sec.id;
-        renderHandbookToc(handbookSearch.value);
-      });
-      group.appendChild(btn);
+      btn.dataset.sectionId = sec.id;
+      btn.addEventListener("click", () => selectHandbookSection(sec.id));
+      div.appendChild(btn);
     }
-    handbookToc.appendChild(group);
+    handbookToc.appendChild(div);
   }
 
   handbookMatchCount.textContent = `${matchCount} section${matchCount === 1 ? "" : "s"}`;
 
-  if (selectedFound) {
-    renderHandbookReader(selectedFound.chapter, selectedFound.section);
-  } else if (firstMatch) {
-    selectedSectionId = firstMatch.section.id;
-    renderHandbookReader(firstMatch.chapter, firstMatch.section);
-    const firstBtn = handbookToc.querySelector(".toc-section-btn");
-    if (firstBtn) {
-      firstBtn.classList.add("is-selected");
-    }
-  } else {
+  if (!matchCount) {
     handbookReader.replaceChildren(
       createEl("p", "muted-text", "No section headings match your search.")
     );
+    return;
+  }
+
+  if (autoSelect || !selectedVisible) {
+    const targetId = selectedVisible ? selectedSectionId : firstSectionId;
+    if (targetId) {
+      selectHandbookSection(targetId);
+    }
   }
 }
 
-function populateInfoPanel(data) {
-  infoSourceTitle.textContent = data.title || "Employee Handbook";
-  infoSourceSubtitle.textContent = data.subtitle || "";
+function populateInfoPanel(meta) {
+  infoSourceTitle.textContent = meta.title || "Employee Handbook";
+  infoSourceSubtitle.textContent = meta.subtitle || "";
+  infoTopicsSkeleton.hidden = true;
   infoTopicsList.replaceChildren();
 
-  if (!data.chapters || !data.chapters.length) {
+  const groups = groupByChapter(meta.sections || []);
+  if (!groups.length) {
     infoTopicsEmpty.hidden = false;
     return;
   }
 
   infoTopicsEmpty.hidden = true;
-  for (const ch of data.chapters) {
+  for (const grp of groups) {
     const li = createEl("li");
-    const label = ch.number ? `${ch.number}. ${ch.title}` : ch.title;
-    const btn = createEl("button", "topic-link", label);
+    const btn = createEl("button", "topic-link", grp.label);
     btn.type = "button";
     btn.addEventListener("click", () => {
-      if (ch.sections.length) {
-        selectedSectionId = ch.sections[0].id;
-      }
       setActiveView("handbook");
-      renderHandbookToc(handbookSearch.value);
+      if (grp.sections.length) {
+        selectHandbookSection(grp.sections[0].id);
+      }
     });
     li.appendChild(btn);
     infoTopicsList.appendChild(li);
@@ -438,39 +629,57 @@ function setHealthStatus(healthy, text) {
   headerHandbookText.textContent = text;
 }
 
+async function loadHandbookMetadata() {
+  handbookLoadingState.hidden = false;
+  handbookBrowser.hidden = true;
+  handbookEmptyState.hidden = true;
+  infoTopicsSkeleton.hidden = false;
+  infoTopicsEmpty.hidden = true;
+
+  try {
+    const resp = await fetch("/api/handbook/sections");
+    handbookLoadingState.hidden = true;
+    infoTopicsSkeleton.hidden = true;
+
+    if (!resp.ok) {
+      infoSourceTitle.textContent = "Handbook unavailable";
+      infoSourceSubtitle.textContent = "";
+      infoTopicsEmpty.hidden = false;
+      handbookEmptyState.hidden = false;
+      handbookEmptyTitle.textContent = "Handbook unavailable";
+      handbookEmptyDesc.textContent = "The employee handbook could not be loaded from the server.";
+      retryHandbookBtn.hidden = false;
+      return;
+    }
+
+    handbookMeta = await resp.json();
+    retryHandbookBtn.hidden = true;
+    populateInfoPanel(handbookMeta);
+    renderHandbookToc(handbookSearch.value, true);
+  } catch (_err) {
+    handbookLoadingState.hidden = true;
+    infoTopicsSkeleton.hidden = true;
+    infoSourceTitle.textContent = "Handbook unavailable";
+    infoTopicsEmpty.hidden = false;
+    handbookEmptyState.hidden = false;
+    handbookEmptyTitle.textContent = "Unable to load handbook";
+    handbookEmptyDesc.textContent = "Network error while contacting the backend service.";
+    retryHandbookBtn.hidden = false;
+  }
+}
+
 async function initializePortal() {
+  sessionMessages = loadSessionMessages();
+  renderAllSessionMessages();
+
   try {
     const healthResp = await fetch("/api/health");
-    if (!healthResp.ok) {
-      setHealthStatus(false, "Handbook unavailable");
-    } else {
-      setHealthStatus(true, "Handbook ready");
-    }
+    setHealthStatus(healthResp.ok, healthResp.ok ? "Handbook ready" : "Handbook unavailable");
   } catch (_err) {
     setHealthStatus(false, "Service offline");
   }
 
-  try {
-    const hbResp = await fetch("/api/handbook");
-    if (!hbResp.ok) {
-      infoSourceTitle.textContent = "Handbook unavailable";
-      infoSourceSubtitle.textContent = "";
-      infoTopicsEmpty.hidden = false;
-      handbookBrowser.hidden = true;
-      handbookEmptyState.hidden = false;
-      return;
-    }
-    handbookData = await hbResp.json();
-    populateInfoPanel(handbookData);
-    renderHandbookToc("");
-  } catch (_err) {
-    infoSourceTitle.textContent = "Handbook unavailable";
-    infoTopicsEmpty.hidden = false;
-    handbookBrowser.hidden = true;
-    handbookEmptyState.hidden = false;
-    handbookEmptyTitle.textContent = "Unable to load handbook";
-    handbookEmptyDesc.textContent = "Check that the backend service is running.";
-  }
+  await loadHandbookMetadata();
 }
 
 for (const btn of navItems) {
@@ -478,12 +687,12 @@ for (const btn of navItems) {
 }
 
 for (const card of suggestedCards) {
-  card.addEventListener("click", () => sendQuestion(card.dataset.question || ""));
+  card.addEventListener("click", () => enqueueQuestion(card.dataset.question || ""));
 }
 
 composerForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  sendQuestion(questionInput.value);
+  enqueueQuestion(questionInput.value);
 });
 
 questionInput.addEventListener("input", () => {
@@ -495,13 +704,16 @@ questionInput.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     if (!sendBtn.disabled) {
-      sendQuestion(questionInput.value);
+      enqueueQuestion(questionInput.value);
     }
   }
 });
 
+clearChatBtn.addEventListener("click", clearConversation);
+retryHandbookBtn.addEventListener("click", loadHandbookMetadata);
+
 handbookSearch.addEventListener("input", () => {
-  renderHandbookToc(handbookSearch.value);
+  renderHandbookToc(handbookSearch.value, false);
 });
 
 openSidebarBtn.addEventListener("click", () => setMobileNavOpen(true));
@@ -522,6 +734,13 @@ toggleInfoBtn.addEventListener("click", () => {
 closeInfoBtn.addEventListener("click", () => {
   infoPanel.classList.remove("is-open-mobile");
   toggleInfoBtn.setAttribute("aria-expanded", "false");
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    setMobileNavOpen(false);
+    infoPanel.classList.remove("is-open-mobile");
+  }
 });
 
 document.addEventListener("DOMContentLoaded", () => {

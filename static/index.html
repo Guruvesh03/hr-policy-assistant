@@ -16,7 +16,7 @@
           <span class="company-name">Tarangini Softworks</span>
           <span class="product-label">Employee Portal</span>
         </div>
-        <button type="button" id="close-sidebar-btn" class="icon-btn mobile-only" aria-label="Close navigation">
+        <button type="button" id="close-sidebar-btn" class="icon-btn mobile-only" aria-label="Close navigation menu">
           <svg class="lucide-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
         </button>
       </div>
@@ -51,7 +51,7 @@
     <div class="workspace">
       <header class="top-header">
         <div class="header-left">
-          <button type="button" id="open-sidebar-btn" class="icon-btn mobile-only" aria-label="Open navigation">
+          <button type="button" id="open-sidebar-btn" class="icon-btn mobile-only" aria-label="Open navigation menu" aria-controls="sidebar">
             <svg class="lucide-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
           </button>
           <div>
@@ -66,11 +66,15 @@
         </div>
 
         <div class="header-actions">
+          <button type="button" id="clear-chat-btn" class="btn-outline" hidden aria-label="Clear conversation">
+            <svg class="lucide-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+            <span>Clear conversation</span>
+          </button>
           <div id="header-handbook-pill" class="availability-pill is-loading" aria-live="polite">
             <span class="status-dot is-loading" aria-hidden="true"></span>
             <span id="header-handbook-text">Checking handbook...</span>
           </div>
-          <button type="button" id="toggle-info-btn" class="btn-outline" aria-expanded="false" aria-controls="info-panel">
+          <button type="button" id="toggle-info-btn" class="btn-outline" aria-expanded="false" aria-controls="info-panel" aria-label="Toggle contextual details panel">
             <svg class="lucide-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
             <span class="btn-outline-label">Details</span>
           </button>
@@ -107,7 +111,7 @@
                 </div>
               </div>
 
-              <div id="messages-list" class="messages-list" aria-live="polite" hidden></div>
+              <div id="messages-list" class="messages-list" aria-live="polite" aria-busy="false" hidden></div>
             </div>
 
             <div class="composer-wrap">
@@ -118,6 +122,7 @@
                   rows="1"
                   maxlength="2000"
                   placeholder="Ask a policy question..."
+                  aria-label="Policy question input"
                 ></textarea>
                 <button type="submit" id="send-btn" class="send-btn" disabled aria-label="Send message">
                   <svg class="lucide-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
@@ -143,13 +148,24 @@
                   autocomplete="off"
                 />
               </div>
-              <span id="handbook-match-count" class="muted-text"></span>
+              <span id="handbook-match-count" class="muted-text" aria-live="polite"></span>
+            </div>
+
+            <div id="handbook-loading-state" class="handbook-skeleton" aria-busy="true" hidden>
+              <div class="skeleton-line w-40"></div>
+              <div class="skeleton-line w-85"></div>
+              <div class="skeleton-line w-70"></div>
+              <div class="skeleton-line w-60"></div>
             </div>
 
             <div id="handbook-empty-state" class="empty-state" hidden>
               <svg class="lucide-icon empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>
               <h2 id="handbook-empty-title">Handbook unavailable</h2>
               <p id="handbook-empty-desc">The employee handbook could not be loaded from the server.</p>
+              <button type="button" id="retry-handbook-btn" class="btn-outline empty-retry-btn" hidden>
+                <svg class="lucide-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+                <span>Retry</span>
+              </button>
             </div>
 
             <div id="handbook-browser" class="handbook-browser">
@@ -168,7 +184,7 @@
                 </div>
                 <ul class="help-list">
                   <li>Type a question in plain language and press <strong>Enter</strong> to send (use <strong>Shift + Enter</strong> for a new line).</li>
-                  <li>Every answer is extracted from the active employee handbook and includes a section reference so you can verify the full policy.</li>
+                  <li>Every answer is extracted from the active employee handbook and includes a clickable section reference so you can verify the full policy.</li>
                   <li>Use the <strong>Employee Handbook</strong> tab to search section headings and read complete policy tables or examples directly.</li>
                 </ul>
               </article>
@@ -227,6 +243,11 @@
 
           <div class="info-block">
             <h3>Supported policy topics</h3>
+            <div id="info-topics-skeleton" class="topic-skeleton">
+              <div class="skeleton-line w-85"></div>
+              <div class="skeleton-line w-70"></div>
+              <div class="skeleton-line w-60"></div>
+            </div>
             <p id="info-topics-empty" class="muted-text" hidden>Handbook topics are unavailable.</p>
             <ul id="info-topics-list" class="topic-list"></ul>
           </div>
