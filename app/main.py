@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.routes.chat import router as chat_router
+from app.routes.handbook import router as handbook_router
 from app.routes.health import router as health_router
 
 logger = logging.getLogger("app.main")
@@ -19,6 +20,7 @@ MAX_REQUEST_BYTES = 8192
 app = FastAPI(title="HR Policy Assistant", version="1.0.0")
 app.include_router(health_router)
 app.include_router(chat_router)
+app.include_router(handbook_router)
 
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")

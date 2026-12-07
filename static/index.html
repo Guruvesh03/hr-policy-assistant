@@ -3,95 +3,244 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>HR Policy Assistant</title>
+  <title>Tarangini Softworks — HR Policy Assistant</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
-  <header class="site-header">
-    <div class="container header-inner">
-      <div>
-        <h1>HR Policy Assistant</h1>
-        <p class="subtitle">Answers strictly from the active employee handbook with section citations.</p>
-      </div>
-      <div id="status-badge" class="status-badge status-loading" aria-live="polite">
-        Checking handbook...
-      </div>
-    </div>
-  </header>
-
-  <main class="container layout">
-    <section class="primary-column" aria-label="Ask HR policy question">
-      <div class="card">
-        <form id="ask-form" novalidate>
-          <label for="question-input" class="field-label">Ask a policy question</label>
-          <textarea
-            id="question-input"
-            name="question"
-            rows="3"
-            maxlength="2000"
-            placeholder="Example: How many days of leave do employees get, or what does WFH stand for?"
-          ></textarea>
-          <div class="form-footer">
-            <span id="char-count" class="char-count">0 / 2000</span>
-            <div class="button-group">
-              <button type="button" id="clear-btn" class="btn btn-secondary">Clear</button>
-              <button type="submit" id="ask-btn" class="btn btn-primary">Ask Assistant</button>
-            </div>
-          </div>
-        </form>
-
-        <div id="quick-prompts-wrap" class="quick-prompts-wrap" hidden>
-          <span class="quick-label">Try a section topic:</span>
-          <div id="quick-prompts" class="quick-prompts"></div>
+  <div class="app-shell">
+    <!-- Left Sidebar -->
+    <aside id="sidebar" class="sidebar" aria-label="Primary navigation">
+      <div class="sidebar-brand">
+        <div class="brand-mark" aria-hidden="true">TS</div>
+        <div class="brand-text">
+          <span class="company-name">Tarangini Softworks</span>
+          <span class="product-label">Employee Portal</span>
         </div>
+        <button type="button" id="close-sidebar-btn" class="icon-btn mobile-only" aria-label="Close navigation">
+          <svg class="lucide-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
       </div>
 
-      <div id="error-banner" class="alert alert-error" role="alert" hidden></div>
+      <nav class="sidebar-nav" aria-label="Portal sections">
+        <button type="button" class="nav-item is-active" data-view="assistant" aria-current="page">
+          <svg class="lucide-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span>Assistant</span>
+        </button>
+        <button type="button" class="nav-item" data-view="handbook">
+          <svg class="lucide-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+          <span>Employee Handbook</span>
+        </button>
+        <button type="button" class="nav-item" data-view="help">
+          <svg class="lucide-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>
+          <span>Help &amp; Support</span>
+        </button>
+      </nav>
 
-      <article id="answer-card" class="card answer-card" aria-live="polite" hidden>
-        <div class="answer-header">
-          <span id="answer-status" class="pill"></span>
-          <span id="answer-section" class="section-pill"></span>
+      <div class="sidebar-footer">
+        <div class="status-row">
+          <span id="sidebar-status-dot" class="status-dot is-loading" aria-hidden="true"></span>
+          <span id="sidebar-status-text" class="status-label">Checking status...</span>
         </div>
-        <p id="answer-question-echo" class="question-echo"></p>
-        <p id="answer-text" class="answer-text"></p>
-      </article>
-
-      <section class="card history-card" aria-label="Session question history">
-        <div class="section-head">
-          <h2>Session History</h2>
-          <button type="button" id="clear-history-btn" class="btn-link" hidden>Clear history</button>
-        </div>
-        <p id="history-empty" class="muted">Questions you ask in this session will appear here.</p>
-        <ul id="history-list" class="history-list"></ul>
-      </section>
-    </section>
-
-    <aside class="sidebar" aria-label="Covered handbook sections">
-      <div class="card topics-card">
-        <div class="section-head">
-          <h2>Covered Topics</h2>
-          <span id="topics-count" class="muted"></span>
-        </div>
-        <label for="topic-filter" class="sr-only">Filter covered sections</label>
-        <input
-          id="topic-filter"
-          type="search"
-          class="topic-filter"
-          placeholder="Filter sections..."
-          autocomplete="off"
-        />
-        <p id="topics-empty" class="muted" hidden>No matching sections found.</p>
-        <ul id="topics-list" class="topics-list"></ul>
+        <div class="version-label">Version 1.0.0</div>
       </div>
     </aside>
-  </main>
 
-  <footer class="site-footer">
-    <div class="container">
-      <p>Superseded policies are excluded automatically. Uncovered questions direct you to HR.</p>
+    <div id="sidebar-backdrop" class="backdrop" hidden></div>
+
+    <!-- Main Content Area -->
+    <div class="workspace">
+      <header class="top-header">
+        <div class="header-left">
+          <button type="button" id="open-sidebar-btn" class="icon-btn mobile-only" aria-label="Open navigation">
+            <svg class="lucide-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
+          </button>
+          <div>
+            <nav class="breadcrumb" aria-label="Breadcrumb">
+              <span>Home</span>
+              <svg class="lucide-icon breadcrumb-sep" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+              <span id="breadcrumb-current">Assistant</span>
+            </nav>
+            <h1 id="page-title" class="page-title">HR Assistant</h1>
+            <p id="page-subtitle" class="page-subtitle">Find answers to company policies and employee guidelines.</p>
+          </div>
+        </div>
+
+        <div class="header-actions">
+          <div id="header-handbook-pill" class="availability-pill is-loading" aria-live="polite">
+            <span class="status-dot is-loading" aria-hidden="true"></span>
+            <span id="header-handbook-text">Checking handbook...</span>
+          </div>
+          <button type="button" id="toggle-info-btn" class="btn-outline" aria-expanded="false" aria-controls="info-panel">
+            <svg class="lucide-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
+            <span class="btn-outline-label">Details</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="content-frame">
+        <main class="main-pane">
+          <!-- View 1: Assistant -->
+          <section id="view-assistant" class="view-section is-active" aria-label="HR Assistant conversation">
+            <div id="chat-scroll" class="chat-scroll">
+              <div id="welcome-state" class="welcome-state">
+                <h2 class="welcome-heading">How can we help you today?</h2>
+                <p class="welcome-desc">
+                  Ask a question about company policies, benefits, leave, attendance or workplace guidelines.
+                </p>
+                <div class="suggested-grid" role="list" aria-label="Suggested questions">
+                  <button type="button" class="suggested-card" data-question="What is the leave policy?">
+                    <span class="suggested-title">What is the leave policy?</span>
+                    <span class="suggested-meta">Leave entitlements &amp; rules</span>
+                  </button>
+                  <button type="button" class="suggested-card" data-question="How does the reimbursement process work?">
+                    <span class="suggested-title">How does the reimbursement process work?</span>
+                    <span class="suggested-meta">Expenses &amp; receipts</span>
+                  </button>
+                  <button type="button" class="suggested-card" data-question="What are the attendance guidelines?">
+                    <span class="suggested-title">What are the attendance guidelines?</span>
+                    <span class="suggested-meta">Working hours &amp; late marks</span>
+                  </button>
+                  <button type="button" class="suggested-card" data-question="What benefits are available to employees?">
+                    <span class="suggested-title">What benefits are available to employees?</span>
+                    <span class="suggested-meta">Insurance, allowances &amp; support</span>
+                  </button>
+                </div>
+              </div>
+
+              <div id="messages-list" class="messages-list" aria-live="polite" hidden></div>
+            </div>
+
+            <div class="composer-wrap">
+              <form id="composer-form" class="composer-form" novalidate>
+                <label for="question-input" class="sr-only">Ask an HR policy question</label>
+                <textarea
+                  id="question-input"
+                  rows="1"
+                  maxlength="2000"
+                  placeholder="Ask a policy question..."
+                ></textarea>
+                <button type="submit" id="send-btn" class="send-btn" disabled aria-label="Send message">
+                  <svg class="lucide-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+                  <span>Send</span>
+                </button>
+              </form>
+              <p class="composer-note">
+                Answers are based only on the company handbook. For policies not covered, please contact HR.
+              </p>
+            </div>
+          </section>
+
+          <!-- View 2: Employee Handbook -->
+          <section id="view-handbook" class="view-section" aria-label="Employee Handbook" hidden>
+            <div class="handbook-toolbar">
+              <div class="search-box">
+                <svg class="lucide-icon search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <label for="handbook-search" class="sr-only">Search handbook section headings</label>
+                <input
+                  id="handbook-search"
+                  type="search"
+                  placeholder="Search section headings or chapter names..."
+                  autocomplete="off"
+                />
+              </div>
+              <span id="handbook-match-count" class="muted-text"></span>
+            </div>
+
+            <div id="handbook-empty-state" class="empty-state" hidden>
+              <svg class="lucide-icon empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>
+              <h2 id="handbook-empty-title">Handbook unavailable</h2>
+              <p id="handbook-empty-desc">The employee handbook could not be loaded from the server.</p>
+            </div>
+
+            <div id="handbook-browser" class="handbook-browser">
+              <nav id="handbook-toc" class="handbook-toc" aria-label="Handbook chapters and sections"></nav>
+              <article id="handbook-reader" class="handbook-reader" aria-live="polite"></article>
+            </div>
+          </section>
+
+          <!-- View 3: Help & Support -->
+          <section id="view-help" class="view-section help-view" aria-label="Help and Support" hidden>
+            <div class="help-grid">
+              <article class="help-card">
+                <div class="help-card-head">
+                  <svg class="lucide-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                  <h2>How to use the HR Assistant</h2>
+                </div>
+                <ul class="help-list">
+                  <li>Type a question in plain language and press <strong>Enter</strong> to send (use <strong>Shift + Enter</strong> for a new line).</li>
+                  <li>Every answer is extracted from the active employee handbook and includes a section reference so you can verify the full policy.</li>
+                  <li>Use the <strong>Employee Handbook</strong> tab to search section headings and read complete policy tables or examples directly.</li>
+                </ul>
+              </article>
+
+              <article class="help-card">
+                <div class="help-card-head">
+                  <svg class="lucide-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" x2="12" y1="9" y2="13"/><line x1="12" x2="12.01" y1="17" y2="17"/></svg>
+                  <h2>When a topic is not covered</h2>
+                </div>
+                <p>
+                  The assistant never guesses or invents company rules. When a question falls outside the handbook or lacks a clear policy match, it returns a refusal message asking you to check with HR directly.
+                </p>
+                <p>
+                  Superseded policies are excluded automatically so outdated limits are not shown as active policy.
+                </p>
+              </article>
+
+              <article class="help-card">
+                <div class="help-card-head">
+                  <svg class="lucide-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
+                  <h2>HR Contact</h2>
+                </div>
+                <p>
+                  For personal employment cases, policy exceptions, or topics not covered in the handbook, contact the HR team:
+                </p>
+                <div class="contact-placeholder">
+                  <div><strong>HR Support Channel:</strong> [Configure HR portal URL or support email]</div>
+                  <div><strong>Policy Exceptions:</strong> Written approval required per handbook guidelines</div>
+                </div>
+              </article>
+            </div>
+          </section>
+        </main>
+
+        <!-- Right Contextual Information Panel -->
+        <aside id="info-panel" class="info-panel" aria-label="Handbook context">
+          <div class="info-panel-head">
+            <h2>Context</h2>
+            <button type="button" id="close-info-btn" class="icon-btn panel-close-btn" aria-label="Close details panel">
+              <svg class="lucide-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+            </button>
+          </div>
+
+          <div class="info-block">
+            <h3>About the assistant</h3>
+            <p>
+              Searches active sections of the Tarangini Softworks handbook using deterministic retrieval and quotes matching policy text with section citations.
+            </p>
+          </div>
+
+          <div class="info-block">
+            <h3>Handbook source</h3>
+            <p id="info-source-title" class="info-strong">Checking source...</p>
+            <p id="info-source-subtitle" class="muted-text"></p>
+          </div>
+
+          <div class="info-block">
+            <h3>Supported policy topics</h3>
+            <p id="info-topics-empty" class="muted-text" hidden>Handbook topics are unavailable.</p>
+            <ul id="info-topics-list" class="topic-list"></ul>
+          </div>
+
+          <div class="info-callout">
+            <svg class="lucide-icon callout-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+            <p>
+              Official written clarification from HR always takes precedence over automated summaries.
+            </p>
+          </div>
+        </aside>
+      </div>
     </div>
-  </footer>
+  </div>
 
   <script src="/static/app.js" defer></script>
 </body>

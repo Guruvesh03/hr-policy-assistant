@@ -65,6 +65,36 @@ def api_handbook(tmp_path, monkeypatch):
     return hb
 
 
+def test_frontend_and_static_assets_serve(api_handbook):
+    client = TestClient(app)
+    root = client.get("/")
+    assert root.status_code == 200
+    assert "Tarangini Softworks" in root.text
+    assert "How can we help you today?" in root.text
+    assert "/static/app.js" in root.text
+    assert client.get("/static/styles.css").status_code == 200
+    assert client.get("/static/app.js").status_code == 200
+
+
+def test_handbook_endpoint_excludes_superseded_and_handles_missing(api_handbook, tmp_path, monkeypatch):
+    client = TestClient(app)
+    resp = client.get("/api/handbook")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["title"] == "Beta Corp: Staff Guide"
+    chapter_titles = [c["title"] for c in data["chapters"]]
+    assert "Superseded policies" not in " ".join(chapter_titles)
+    section_ids = [s["id"] for c in data["chapters"] for s in c["sections"]]
+    assert "A.1" not in section_ids
+    assert "1.1" in section_ids and "2.1" in section_ids
+
+    missing = tmp_path / "hidden_path_test" / "missing.md"
+    monkeypatch.setenv("HANDBOOK_PATH", str(missing))
+    err_resp = client.get("/api/handbook")
+    assert err_resp.status_code == 503
+    assert "hidden_path_test" not in err_resp.text
+
+
 def test_health_endpoint_returns_healthy_when_handbook_exists(api_handbook):
     client = TestClient(app)
     resp = client.get("/api/health")
