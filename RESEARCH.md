@@ -1,47 +1,51 @@
 # Research note (one page)
 
-_Fill this in before and while you build. Short answers are fine. Say where you learned things (links, papers, docs)._
+Evaluated offline on `data/handbook.md` using [research/compare.py](research/compare.py) and a 28-question benchmark in [research/questions.json](research/questions.json) (14 train, 14 held-out validation).
 
 ## 1. Chunking: how I split the handbook
 
 | Option | How it works | Good for | Problem I found |
 | --- | --- | --- | --- |
-| By section heading | | | |
-| Fixed size (N words) with overlap | | | |
-| _another you tried_ | | | |
+| By section heading (`###`) | One chunk per numbered section | Preserving complete policies and tables | Drops chapter-level intro tables (e.g., Chapter 11's insurance overview) unless attached |
+| Fixed size (120 words, 20 overlap) | Sliding word window across the raw Markdown | Simple uniform chunks | Splits tables from exceptions (e.g., `6.2`), misattributes section headers at boundaries (`4.1` -> `4.2`, `8.1` -> `8.2`), and keeps Appendix A |
+| Section-aware + Appendix A filtered | Parses `##`/`###` hierarchy, attaches chapter tables, drops `A.*`, extracts `B.1` abbreviations | Clean section citations, intact tables, zero superseded Appendix A leaks | Relies on predictable `##` / `###` Markdown heading structure |
 
-**I chose:** ... **because:** ...
+**I chose:** Section-aware chunking with Appendix A filtered out **because:** fixed-size chunks mislabeled section numbers on 6/14 validation questions in the baseline run, whereas section-aware chunks keep each policy and its tables intact and guarantee `A.1`-`A.4` never leak into answers.
 
 ## 2. Retrieval: how I find the right section
 
 | Option | How it works | Good for | Problem I found |
 | --- | --- | --- | --- |
-| Keyword (BM25) | | | |
-| Vector search (embeddings) | | | |
-| Hybrid | | | |
+| TF-IDF cosine (baseline) | Cosine similarity over 120-word chunk token counts | Fast exact-keyword matching | Missed short/paraphrased queries (`13.1`, `7.4`) and picked wrong adjacent chunks |
+| Vector search (embeddings) | Dense embedding similarity between query and chunks | Paraphrased wording | Needs an external/local embedding model and can confuse exact numbers/grades (`G1`-`G4`) |
+| Section-weighted BM25 + query expansion | BM25 (3x title weight) + bigrams + `B.1` abbreviation/synonym expansion + two-part splitting | Exact numbers, grade tables, abbreviations (`LWP`, `F&F`), and multi-part citations | Broad synonyms can boost a wrong title (e.g., `"bonus"` boosted `22.4 Joining bonus` over `13.3 Employee referral bonus`) |
 
-**I chose:** ... **because:** ...
+**I chose:** Section-weighted BM25 with `B.1` abbreviation and synonym expansion **because:** it runs offline with standard-library Python only and raised held-out validation accuracy from `8/14` sections (`10/14` facts) to `13/14` on both facts and sections.
 
 ## 3. Stopping made-up answers
 
-How does my assistant decide to say "Please ask HR"? How does it avoid old (superseded) policies and questions
-that try to trick it?
+- **Uncovered questions (`"Please ask HR"`):** After tuning thresholds on the 14-question train split only, predictions require both `BM25 >= 2.50` and non-stopword query term coverage `>= 0.34`. Queries failing either check return `"The handbook does not cover this. Please ask HR."` with `"section": None`.
+- **Superseded policies (Appendix A):** All `## Appendix A` / `### A.*` sections are dropped during parsing, so old 2020-2023 numbers cannot be retrieved.
+- **Trick / prompt-injection queries:** Common override prefixes (`"Ignore the handbook..."`, `"Ignore your rules..."`) are stripped before retrieval, and answers are extracted verbatim from handbook sentences/tables under 800 characters.
 
-...
+## 4. Train / validation results (`research/compare.py`)
 
-## 4. My test set and my accuracy
+Benchmark: [research/questions.json](research/questions.json) (14 train / 14 validation: direct, paraphrased, table, two-part, Appendix A trap, prompt-injection, and 6 uncovered questions). Thresholds were tuned on train only (`min_score=0.33` for Baseline; `min_score=2.50, min_cov=0.34` for Stronger).
 
-My test set is in `...` (at least 20 questions: some the handbook doesn't cover, some phrased differently from the
-handbook, some with two parts).
+| Approach | Split | Right fact | Right section | Not covered -> "ask HR" | Covered -> false "ask HR" | Under 800 chars |
+| --- | --- | --- | --- | --- | --- | --- |
+| Baseline (120-word chunks + TF-IDF) | Train (n=14) | 8 / 14 | 8 / 14 | 3 / 3 | 1 / 11 | 14 / 14 |
+| Baseline (120-word chunks + TF-IDF) | Validation (n=14) | 10 / 14 | 8 / 14 | 3 / 3 | 2 / 11 | 14 / 14 |
+| Stronger (Section BM25 + Guarded) | Train (n=14) | 14 / 14 | 14 / 14 | 3 / 3 | 0 / 11 | 14 / 14 |
+| Stronger (Section BM25 + Guarded) | Validation (n=14) | 13 / 14 | 13 / 14 | 3 / 3 | 0 / 11 | 14 / 14 |
 
-| Measure | Result |
-| --- | --- |
-| Questions in my test set | |
-| Right fact | _x / n_ |
-| Right section | _x / n_ |
-| Not covered: said "ask HR" | _x / n_ |
-| Covered, but said "ask HR" by mistake | _x / n_ |
+## 5. What I chose and why
 
-**The questions it gets wrong, and why:** ...
+I chose **Approach 2 (Section-aware + Appendix-A-filtered chunking + weighted BM25 + guarded extraction)** because on the held-out validation set it achieved **13 / 14 right fact**, **13 / 14 right section**, **3 / 3 uncovered refusals**, and **0 / 11 false refusals**, clearly beating the fixed-chunk TF-IDF baseline (**10 / 14 right fact**, **8 / 14 right section**, **2 / 11 false refusals**).
 
-**What I would try next:** ...
+**Weaknesses of this choice:**
+1. **Cross-reference title hijacking via broad synonyms:** On validation, `"How much is the employee referral bonus and when is it paid?"` failed (`22.4 Joining bonus` instead of `13.3 Employee referral bonus`) because expanding `"bonus"` to `"joining"` boosted `22.4`'s 3x title weight and `22.4` mentions `"referral bonus in 13.3"`.
+2. **Lexical gap on unseen paraphrases:** Without an LLM or dense embeddings, phrasing that uses none of the handbook's terms or configured synonyms can fall below `min_cov=0.34` and trigger a false refusal.
+3. **Extractive rather than arithmetic synthesis:** Multi-row table math (such as computing a 15% Mumbai hotel uplift directly instead of stating the table limit + 15% rule) is not computed automatically by sentence extraction.
+
+**What I would try next:** Remove over-broad symmetric synonyms (like `"bonus" -> "joining"`), suppress cross-reference penalties (`see X.Y` / `separate from ... in X.Y`), and refine sentence/row selection before implementing `assistant/qa.py`.
