@@ -113,5 +113,33 @@ repository link and the video link before the deadline.
 
 ## Your notes
 
-_Replace this with: how to run your assistant, what was hard and how you solved it, what you would improve with more
-time, and how you used AI tools._
+### How to run
+
+From a fresh clone:
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate      # On macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+python data/generate.py --me your.email@example.com
+python -m pytest
+python research/compare.py
+python -c "from assistant import answer; print(answer('How many casual leaves do I get in a year?'))"
+```
+
+### What was hard
+
+- Fixed-size 120-word chunks split tables from their exceptions and misattributed section numbers at chunk boundaries (only 8/14 sections right on validation). I fixed this by parsing `##` and `###` sections directly, attaching chapter-level tables, and excluding superseded `Appendix A` sections.
+- In `research/compare.py`, expanding `"bonus"` to `"joining"` caused `22.4 Joining bonus` (with its 3x title boost and cross-reference to `13.3`) to beat `13.3 Employee referral bonus` on validation. I fixed this in `assistant/retrieval.py` by removing over-broad synonyms and giving general synonyms `0.5x` weight on body text only with no title boost.
+- Calibrating `min_score` (5.0) and `min_cov` (0.35) on the 14 train questions only took care so out-of-scope questions return `"Please ask HR"` without rejecting short covered questions.
+- [FILL IN: my words]
+
+### What I would improve
+
+- Connect `assistant/llm.py` (or embeddings) to handle novel paraphrases that miss lexical coverage (`min_cov = 0.35`) and to compute arithmetic from tables (like city percentage uplifts) instead of returning raw text only.
+- Support handbooks with different Markdown heading styles rather than assuming `##` chapters, `###` numbered sections, and `- CODE:` abbreviation lists.
+- Keep extracted sentences in original document order (and keep table separator lines intact), and derive `research/questions.json` expected values dynamically so `Right fact` reproduces on any seed email.
+
+### AI tools used
+
+I used Antigravity to write first drafts of the research scripts (`research/compare.py`, `research/questions.json`), `assistant/qa.py` and `assistant/retrieval.py`, and the tests in `tests/test_qa.py`. I ran everything and checked the numbers myself, and the final design is deterministic BM25 retrieval without an LLM. [FILL IN: what I changed or rewrote myself]
