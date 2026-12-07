@@ -12,3 +12,5 @@ __pycache__/
 .DS_Store
 .idea/
 .vscode/
+data/handbook.md
+data/sample_qa.json
