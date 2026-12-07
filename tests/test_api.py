@@ -103,7 +103,7 @@ def test_frontend_assets_and_mobile_accessibility_markup(api_handbook):
     assert "isValidSectionsResponse" in js
     assert "isValidSectionDetail" in js
     assert "Received an unexpected response from the server." in js
-    assert "Request timed out." in js
+    assert "Request timed out" in js
 
 
 def test_handbook_sections_and_section_detail_navigation(api_handbook):
@@ -277,6 +277,33 @@ def test_concurrent_requests_stay_thread_safe(api_handbook):
         results = list(pool.map(hit, range(12)))
 
     assert all(code == 200 for code, _ in results)
+
+
+def test_demo_handbook_and_render_config(monkeypatch):
+    demo_path = ROOT / "data" / "demo_handbook.md"
+    assert demo_path.exists()
+    monkeypatch.setenv("HANDBOOK_PATH", str(demo_path))
+    client = TestClient(app)
+
+    assert client.get("/api/health").json() == {"status": "healthy", "handbook_loaded": True}
+    secs = client.get("/api/handbook/sections").json()
+    assert len(secs["sections"]) >= 8
+    assert all(not s["id"].startswith("A.") for s in secs["sections"])
+
+    answered = client.post("/api/chat", json={"question": "How many days of annual leave do permanent employees receive?"})
+    assert answered.status_code == 200
+    assert answered.json()["status"] == "answered"
+    assert "18" in answered.json()["answer"]
+
+    refused = client.post("/api/chat", json={"question": "Does the company provide free lunch?"})
+    assert refused.status_code == 200
+    assert refused.json()["status"] == "not_covered"
+
+    render_cfg = (ROOT / "render.yaml").read_text(encoding="utf-8")
+    assert "plan: free" in render_cfg
+    assert "uvicorn app.main:app --host 0.0.0.0 --port $PORT" in render_cfg
+    assert "healthCheckPath: /api/health" in render_cfg
+    assert "data/demo_handbook.md" in render_cfg
 
 
 def test_network_or_internal_error_returns_500_without_stack_trace(api_handbook, monkeypatch):

@@ -1,7 +1,7 @@
 "use strict";
 
 const SESSION_KEY = "hr_assistant_session_chat";
-const REQUEST_TIMEOUT_MS = 15000;
+const REQUEST_TIMEOUT_MS = 45000;
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
   const controller = new AbortController();
@@ -383,7 +383,7 @@ async function processQueue() {
     appendMessageRecord({
       role: "error",
       text: isTimeout
-        ? "Request timed out. Please try again."
+        ? "Request timed out (free-tier instances may take 30-60s to wake up). Please retry."
         : "Network error while contacting the assistant.",
       failedQuestion: nextItem.question,
       time: nowTime(),
@@ -757,7 +757,7 @@ async function loadHandbookMetadata() {
     handbookEmptyTitle.textContent = "Unable to load handbook";
     handbookEmptyDesc.textContent =
       err && err.name === "AbortError"
-        ? "Handbook request timed out."
+        ? "Handbook request timed out while waking up the server. Click Retry."
         : "Network error while contacting the backend service.";
     retryHandbookBtn.hidden = false;
   }

@@ -113,22 +113,73 @@ repository link and the video link before the deadline.
 
 ## Your notes
 
-### How to run
-
-From a fresh clone:
+### Local installation
 
 ```bash
 python -m venv .venv
 .venv\Scripts\activate      # On macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-python data/generate.py --me your.email@example.com
-python -m pytest
-python research/compare.py
-python -c "from assistant import answer; print(answer('How many casual leaves do I get in a year?'))"
-uvicorn app.main:app --reload    # Web UI at http://127.0.0.1:8000
 ```
 
-To deploy as a single Render web service (see `render.yaml`), use `uvicorn app.main:app --host 0.0.0.0 --port $PORT` with health check `/api/health` (and either `HANDBOOK_SEED_EMAIL` at build time or `HANDBOOK_PATH` pointing to a Render Secret File).
+### Local execution
+
+Generate your challenge handbook (kept out of Git) or run against the public synthetic demo handbook:
+
+```bash
+python data/generate.py --me your.email@example.com
+python research/compare.py
+python -c "from assistant import answer; print(answer('How many casual leaves do I get in a year?'))"
+```
+
+Start the FastAPI web app locally (serves both the UI and API):
+
+```bash
+uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+```
+
+Or run with the public demo handbook:
+
+```bash
+HANDBOOK_PATH=data/demo_handbook.md uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+### Environment variables
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `HANDBOOK_PATH` | `data/handbook.md` | Path to the active Markdown handbook (`data/demo_handbook.md` on Render). |
+| `PORT` | `8000` (local) | Port assigned automatically by Render at runtime. |
+| `RATE_LIMIT_MAX` | `60` | Maximum `POST /api/chat` requests per client per window. |
+| `RATE_LIMIT_WINDOW_SEC` | `60` | Sliding rate-limit window duration in seconds. |
+| `TRUST_PROXY_HEADERS` | `false` | Set `true` behind Render's reverse proxy to read `X-Forwarded-For`. |
+| `PYTHON_VERSION` | `3.11.9` | Python runtime version pinned in `render.yaml`. |
+
+### Testing instructions
+
+```bash
+python -m pytest -v
+```
+
+- `tests/test_sample.py`: 8 starter tests against `data/sample_qa.json` (run `data/generate.py` first).
+- `tests/test_qa.py`: 19 isolated assistant tests using temporary synthetic handbooks.
+- `tests/test_api.py`: 13 FastAPI, security, handbook section, and frontend wiring tests.
+
+### Free Render deployment
+
+Configured in `render.yaml` as a single **Free** Python Web Service (`0` paid services, `0` databases):
+
+- **Runtime:** Python (`PYTHON_VERSION=3.11.9`)
+- **Plan:** Free
+- **Build Command:** `pip install -r requirements.txt`
+- **Start Command:** `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+- **Health Check Path:** `/api/health`
+- **Environment Variables:** `HANDBOOK_PATH=data/demo_handbook.md`, `TRUST_PROXY_HEADERS=true`
+
+### Known free-tier limitations
+
+- **Inactivity spin-down & cold starts:** Render's free web service spins down after 15 minutes of inactivity; the first request after sleep takes roughly 30-60 seconds to wake up (the UI allows a 45-second timeout and offers a Retry button).
+- **Ephemeral filesystem & no persistent disk:** Do not store files at runtime; the app reads the committed synthetic `data/demo_handbook.md` directly and keeps conversations only in browser `sessionStorage`.
+- **Single-worker memory & rate limiting:** Runs in a single process with an in-memory BM25 index and per-process rate-limit counter; no database is used.
 
 ### What was hard
 
