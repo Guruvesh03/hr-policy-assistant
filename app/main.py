@@ -1,34 +1,49 @@
-"""FastAPI web server wrapping the BM25 HR policy assistant."""
+"""FastAPI application entrypoint, security middleware, and error handlers."""
 from __future__ import annotations
 
-import threading
+import logging
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from assistant.qa import answer, load_handbook
-from assistant.retrieval import parse_sections
-from app.schemas import (
-    AskRequest,
-    AskResponse,
-    HealthResponse,
-    SectionItem,
-    SectionsResponse,
-)
+from app.routes.chat import router as chat_router
+from app.routes.health import router as health_router
 
+logger = logging.getLogger("app.main")
 ROOT = Path(__file__).resolve().parents[1]
 STATIC_DIR = ROOT / "static"
-_INDEX_LOCK = threading.Lock()
+MAX_REQUEST_BYTES = 8192
 
 app = FastAPI(title="HR Policy Assistant", version="1.0.0")
-app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+app.include_router(health_router)
+app.include_router(chat_router)
+
+if STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+    @app.get("/", include_in_schema=False)
+    def index() -> FileResponse:
+        """Serve the frontend entrypoint when static assets are present."""
+        return FileResponse(STATIC_DIR / "index.html")
 
 
 @app.middleware("http")
-async def add_security_headers(request: Request, call_next) -> Response:
-    """Attach basic browser security headers to every HTTP response."""
+async def enforce_request_size_and_headers(request: Request, call_next) -> Response:
+    """Reject oversized bodies cleanly and attach defensive HTTP security headers."""
+    content_len = request.headers.get("content-length")
+    if content_len:
+        try:
+            if int(content_len) > MAX_REQUEST_BYTES:
+                return JSONResponse(status_code=413, content={"detail": "Request payload is too large."})
+        except ValueError:
+            return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length header."})
+    if request.method in {"POST", "PUT", "PATCH"}:
+        body = await request.body()
+        if len(body) > MAX_REQUEST_BYTES:
+            return JSONResponse(status_code=413, content={"detail": "Request payload is too large."})
+
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
@@ -36,51 +51,8 @@ async def add_security_headers(request: Request, call_next) -> Response:
     return response
 
 
-def _read_active_sections() -> tuple[list[dict], dict[str, str]]:
-    """Read and parse active handbook sections safely using $HANDBOOK_PATH."""
-    with _INDEX_LOCK:
-        text = load_handbook()
-    return parse_sections(text)
-
-
-@app.get("/", include_in_schema=False)
-def index() -> FileResponse:
-    """Serve the single-page HTML5 frontend."""
-    return FileResponse(STATIC_DIR / "index.html")
-
-
-@app.get("/api/health", response_model=HealthResponse)
-def health() -> HealthResponse:
-    """Report service and handbook availability without exposing local paths."""
-    try:
-        sections, _ = _read_active_sections()
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=503, detail="Handbook is not available.") from exc
-    return HealthResponse(status="ok", handbook_loaded=True, sections_count=len(sections))
-
-
-@app.get("/api/sections", response_model=SectionsResponse)
-def list_sections() -> SectionsResponse:
-    """Return active (non-superseded) handbook headings for the UI topic browser."""
-    try:
-        sections, abbrevs = _read_active_sections()
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=503, detail="Handbook is not available.") from exc
-    items = [SectionItem(id=s["id"], title=s["title"], section=s["section"]) for s in sections]
-    return SectionsResponse(sections=items, abbreviations_count=len(abbrevs))
-
-
-@app.post("/api/ask", response_model=AskResponse)
-def ask_question(payload: AskRequest) -> AskResponse:
-    """Answer an employee question strictly from the active handbook."""
-    try:
-        with _INDEX_LOCK:
-            result = answer(payload.question)
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=503, detail="Handbook is not available.") from exc
-    section = result.get("section")
-    return AskResponse(
-        answer=str(result.get("answer", "")),
-        section=section,
-        covered=section is not None,
-    )
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(_request: Request, exc: Exception) -> JSONResponse:
+    """Prevent internal stack traces or filesystem details from reaching clients."""
+    logger.error("unhandled_server_error type=%s", type(exc).__name__)
+    return JSONResponse(status_code=500, content={"detail": "An unexpected internal error occurred."})
