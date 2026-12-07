@@ -22,21 +22,25 @@ def _load_handbook_text() -> str:
     """Read active handbook text safely and hide filesystem paths on errors."""
     try:
         with _ASSISTANT_LOCK:
-            return load_handbook()
+            text = load_handbook()
     except FileNotFoundError as exc:
         raise HandbookUnavailableError("HR handbook is currently unavailable.") from exc
+    if not text.strip():
+        raise HandbookUnavailableError("HR handbook is currently unavailable.")
+    return text
 
 
 def check_handbook_ready() -> bool:
     """Return True if the active $HANDBOOK_PATH file exists and is non-empty."""
     try:
-        return bool(_load_handbook_text().strip())
+        return bool(_load_handbook_text())
     except HandbookUnavailableError:
         return False
 
 
 def ask_policy_assistant(question: str) -> dict[str, str | None]:
     """Call assistant.qa.answer() safely under a thread lock."""
+    _load_handbook_text()
     try:
         with _ASSISTANT_LOCK:
             result = answer(question)

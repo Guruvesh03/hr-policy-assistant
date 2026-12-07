@@ -31,6 +31,20 @@ if STATIC_DIR.exists():
         return FileResponse(STATIC_DIR / "index.html")
 
 
+async def _read_bounded_body(request: Request, limit: int) -> bytes | None:
+    """Stream request body up to `limit` bytes; return None if exceeded."""
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > limit:
+            return None
+        chunks.append(chunk)
+    body = b"".join(chunks)
+    request._body = body
+    return body
+
+
 @app.middleware("http")
 async def enforce_request_size_and_headers(request: Request, call_next) -> Response:
     """Reject oversized bodies cleanly and attach defensive HTTP security headers."""
@@ -42,14 +56,17 @@ async def enforce_request_size_and_headers(request: Request, call_next) -> Respo
         except ValueError:
             return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length header."})
     if request.method in {"POST", "PUT", "PATCH"}:
-        body = await request.body()
-        if len(body) > MAX_REQUEST_BYTES:
+        if await _read_bounded_body(request, MAX_REQUEST_BYTES) is None:
             return JSONResponse(status_code=413, content={"detail": "Request payload is too large."})
 
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; script-src 'self'; style-src 'self'; "
+        "img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+    )
     return response
 
 

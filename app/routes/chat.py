@@ -17,22 +17,36 @@ router = APIRouter(prefix="/api", tags=["chat"])
 
 _RATE_LOCK = threading.Lock()
 _REQUEST_LOG: dict[str, deque[float]] = defaultdict(deque)
+_MAX_TRACKED_CLIENTS = 1024
 
 
 def _client_key(request: Request) -> str:
-    """Identify caller for rate limiting without persisting personal info."""
-    forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
-    if forwarded:
-        return forwarded
+    """Identify caller for rate limiting without trusting spoofed headers by default."""
+    if os.environ.get("TRUST_PROXY_HEADERS", "").lower() in {"1", "true", "yes"}:
+        forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+        if forwarded:
+            return forwarded
     return request.client.host if request.client else "unknown"
 
 
+def _prune_stale_clients(now: float, window: float) -> None:
+    """Evict expired IP buckets so the in-memory rate table stays bounded."""
+    stale = [k for k, q in _REQUEST_LOG.items() if not q or now - q[-1] >= window]
+    for k in stale:
+        del _REQUEST_LOG[k]
+    while len(_REQUEST_LOG) >= _MAX_TRACKED_CLIENTS:
+        oldest_key = next(iter(_REQUEST_LOG))
+        del _REQUEST_LOG[oldest_key]
+
+
 def _enforce_rate_limit(client_id: str) -> None:
-    """Enforce a lightweight in-memory sliding-window request limit."""
+    """Enforce a lightweight bounded sliding-window request limit."""
     limit = int(os.environ.get("RATE_LIMIT_MAX", "60"))
     window = float(os.environ.get("RATE_LIMIT_WINDOW_SEC", "60"))
     now = time.monotonic()
     with _RATE_LOCK:
+        if len(_REQUEST_LOG) >= _MAX_TRACKED_CLIENTS:
+            _prune_stale_clients(now, window)
         hits = _REQUEST_LOG[client_id]
         while hits and now - hits[0] >= window:
             hits.popleft()

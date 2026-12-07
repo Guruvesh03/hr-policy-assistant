@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -95,6 +96,14 @@ def test_frontend_assets_and_mobile_accessibility_markup(api_handbook):
     assert "Not covered by handbook" in js
     assert "sessionStorage" in js
     assert "clearConversation" in js
+    assert "innerHTML" not in js
+    assert "insertAdjacentHTML" not in js
+    assert "AbortController" in js
+    assert "isValidChatResponse" in js
+    assert "isValidSectionsResponse" in js
+    assert "isValidSectionDetail" in js
+    assert "Received an unexpected response from the server." in js
+    assert "Request timed out." in js
 
 
 def test_handbook_sections_and_section_detail_navigation(api_handbook):
@@ -122,14 +131,21 @@ def test_handbook_sections_and_section_detail_navigation(api_handbook):
     missing_sec = client.get("/api/handbook/sections/99.9")
     assert missing_sec.status_code == 404
 
+    for bad_id in ["..%2Fetc%2Fpasswd", "1.1;drop", "invalid"]:
+        bad_resp = client.get(f"/api/handbook/sections/{bad_id}")
+        assert bad_resp.status_code in {404, 422}
 
-def test_health_endpoint_returns_healthy_when_handbook_exists(api_handbook):
+
+def test_health_and_security_headers_and_no_wildcard_cors(api_handbook):
     client = TestClient(app)
-    resp = client.get("/api/health")
+    resp = client.get("/api/health", headers={"Origin": "https://evil.example"})
     assert resp.status_code == 200
     assert resp.json() == {"status": "healthy", "handbook_loaded": True}
     assert resp.headers["x-content-type-options"] == "nosniff"
     assert resp.headers["x-frame-options"] == "DENY"
+    assert resp.headers["referrer-policy"] == "no-referrer"
+    assert "script-src 'self'" in resp.headers["content-security-policy"]
+    assert "access-control-allow-origin" not in resp.headers
 
 
 def test_chat_direct_paraphrased_and_uncovered_questions(api_handbook):
@@ -153,11 +169,23 @@ def test_chat_direct_paraphrased_and_uncovered_questions(api_handbook):
     assert "ask hr" in uncovered.json()["answer"].lower()
 
 
-def test_chat_rejects_empty_and_invalid_inputs(api_handbook):
+def test_chat_rejects_empty_invalid_json_extra_fields_and_long_inputs(api_handbook):
     client = TestClient(app)
     for payload in [{}, {"question": ""}, {"question": "   "}, {"question": 123}, {"question": "a" * 2001}]:
-        resp = client.post("/api/chat", json=payload)
-        assert resp.status_code == 422
+        assert client.post("/api/chat", json=payload).status_code == 422
+
+    extra = client.post("/api/chat", json={"question": "What is annual leave?", "extra": True})
+    assert extra.status_code == 422
+
+    bad_json = client.post(
+        "/api/chat",
+        content="{not valid json",
+        headers={"Content-Type": "application/json"},
+    )
+    assert bad_json.status_code == 422
+
+    max_len_ok = client.post("/api/chat", json={"question": "annual leave " + ("x" * 1980)})
+    assert max_len_ok.status_code == 200
 
 
 def test_chat_blocks_prompt_injection_and_does_not_log_question(api_handbook, caplog):
@@ -221,6 +249,34 @@ def test_missing_handbook_returns_503_everywhere_without_leaking_path(tmp_path, 
         resp = client.request(method, url, **kwargs)
         assert resp.status_code == 503
         assert "private_dir_xyz" not in resp.text
+
+
+def test_empty_handbook_returns_503_consistently(tmp_path, monkeypatch):
+    empty_hb = tmp_path / "empty_handbook.md"
+    empty_hb.write_text("   \n", encoding="utf-8")
+    monkeypatch.setenv("HANDBOOK_PATH", str(empty_hb))
+    client = TestClient(app)
+
+    assert client.get("/api/health").status_code == 503
+    assert client.get("/api/handbook/sections").status_code == 503
+    assert client.get("/api/handbook/sections/1.1").status_code == 503
+    assert client.post("/api/chat", json={"question": "How many days of leave?"}).status_code == 503
+
+
+def test_concurrent_requests_stay_thread_safe(api_handbook):
+    client = TestClient(app)
+
+    def hit(idx: int):
+        if idx % 2 == 0:
+            r = client.post("/api/chat", json={"question": "How many days of annual leave do employees receive?"})
+            return r.status_code, r.json()["status"]
+        r = client.get("/api/handbook/sections/1.1")
+        return r.status_code, r.json()["id"]
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(hit, range(12)))
+
+    assert all(code == 200 for code, _ in results)
 
 
 def test_network_or_internal_error_returns_500_without_stack_trace(api_handbook, monkeypatch):

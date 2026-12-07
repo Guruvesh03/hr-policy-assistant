@@ -1,6 +1,53 @@
 "use strict";
 
 const SESSION_KEY = "hr_assistant_session_chat";
+const REQUEST_TIMEOUT_MS = 15000;
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function isValidChatResponse(data) {
+  return Boolean(
+    data &&
+      typeof data === "object" &&
+      typeof data.answer === "string" &&
+      (data.section === null || typeof data.section === "string") &&
+      (data.status === "answered" || data.status === "not_covered")
+  );
+}
+
+function isValidSectionsResponse(data) {
+  return Boolean(
+    data &&
+      typeof data === "object" &&
+      Array.isArray(data.sections) &&
+      data.sections.every(
+        (s) =>
+          s &&
+          typeof s === "object" &&
+          typeof s.id === "string" &&
+          typeof s.title === "string" &&
+          typeof s.section === "string"
+      )
+  );
+}
+
+function isValidSectionDetail(data) {
+  return Boolean(
+    data &&
+      typeof data === "object" &&
+      typeof data.id === "string" &&
+      typeof data.title === "string" &&
+      typeof data.body === "string"
+  );
+}
 
 const VIEW_META = {
   assistant: {
@@ -298,35 +345,46 @@ async function processQueue() {
 
   const loadingRow = appendLoadingBubble();
   try {
-    const resp = await fetch("/api/chat", {
+    const resp = await fetchWithTimeout("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ question: nextItem.question }),
     });
-    const payload = await resp.json().catch(() => ({}));
+    const payload = await resp.json().catch(() => null);
     loadingRow.remove();
 
     if (!resp.ok) {
+      const detail = payload && typeof payload.detail === "string" ? payload.detail : "";
       appendMessageRecord({
         role: "error",
-        text: payload.detail || "Unable to reach the HR assistant.",
+        text: detail || "Unable to reach the HR assistant.",
+        failedQuestion: nextItem.question,
+        time: nowTime(),
+      });
+    } else if (!isValidChatResponse(payload)) {
+      appendMessageRecord({
+        role: "error",
+        text: "Received an unexpected response from the server.",
         failedQuestion: nextItem.question,
         time: nowTime(),
       });
     } else {
       appendMessageRecord({
         role: "assistant",
-        text: payload.answer || "",
-        section: payload.section || null,
-        status: payload.status || (payload.section ? "answered" : "not_covered"),
+        text: payload.answer,
+        section: payload.section,
+        status: payload.status,
         time: nowTime(),
       });
     }
-  } catch (_err) {
+  } catch (err) {
     loadingRow.remove();
+    const isTimeout = err && err.name === "AbortError";
     appendMessageRecord({
       role: "error",
-      text: "Network error while contacting the assistant.",
+      text: isTimeout
+        ? "Request timed out. Please try again."
+        : "Network error while contacting the assistant.",
       failedQuestion: nextItem.question,
       time: nowTime(),
     });
@@ -347,7 +405,7 @@ function enqueueQuestion(rawQuestion, echoUser = true) {
   if (!question) {
     return;
   }
-  if (activeRequest && question === lastSubmittedQuestion) {
+  if ((activeRequest && question === lastSubmittedQuestion) || requestQueue.some((item) => item.question === question)) {
     return;
   }
 
@@ -470,17 +528,18 @@ async function selectHandbookSection(sectionId) {
   renderReaderSkeleton();
 
   try {
-    const resp = await fetch(`/api/handbook/sections/${encodeURIComponent(sectionId)}`);
+    const resp = await fetchWithTimeout(`/api/handbook/sections/${encodeURIComponent(sectionId)}`);
     if (seq !== sectionLoadSeq) {
       return;
     }
-    const detail = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
+    const detail = await resp.json().catch(() => null);
+    if (!resp.ok || !isValidSectionDetail(detail)) {
       const box = createEl("div", "empty-state");
-      box.append(
-        createEl("h2", "", "Section unavailable"),
-        createEl("p", "", detail.detail || "Could not load this section.")
-      );
+      const msg =
+        detail && typeof detail.detail === "string"
+          ? detail.detail
+          : "Could not load this section.";
+      box.append(createEl("h2", "", "Section unavailable"), createEl("p", "", msg));
       handbookReader.replaceChildren(box);
       return;
     }
@@ -669,11 +728,12 @@ async function loadHandbookMetadata() {
   infoTopicsEmpty.hidden = true;
 
   try {
-    const resp = await fetch("/api/handbook/sections");
+    const resp = await fetchWithTimeout("/api/handbook/sections");
     handbookLoadingState.hidden = true;
     infoTopicsSkeleton.hidden = true;
 
-    if (!resp.ok) {
+    const data = resp.ok ? await resp.json().catch(() => null) : null;
+    if (!resp.ok || !isValidSectionsResponse(data)) {
       infoSourceTitle.textContent = "Handbook unavailable";
       infoSourceSubtitle.textContent = "";
       infoTopicsEmpty.hidden = false;
@@ -684,18 +744,21 @@ async function loadHandbookMetadata() {
       return;
     }
 
-    handbookMeta = await resp.json();
+    handbookMeta = data;
     retryHandbookBtn.hidden = true;
     populateInfoPanel(handbookMeta);
     renderHandbookToc(handbookSearch.value, true);
-  } catch (_err) {
+  } catch (err) {
     handbookLoadingState.hidden = true;
     infoTopicsSkeleton.hidden = true;
     infoSourceTitle.textContent = "Handbook unavailable";
     infoTopicsEmpty.hidden = false;
     handbookEmptyState.hidden = false;
     handbookEmptyTitle.textContent = "Unable to load handbook";
-    handbookEmptyDesc.textContent = "Network error while contacting the backend service.";
+    handbookEmptyDesc.textContent =
+      err && err.name === "AbortError"
+        ? "Handbook request timed out."
+        : "Network error while contacting the backend service.";
     retryHandbookBtn.hidden = false;
   }
 }
@@ -705,8 +768,10 @@ async function initializePortal() {
   renderAllSessionMessages();
 
   try {
-    const healthResp = await fetch("/api/health");
-    setHealthStatus(healthResp.ok, healthResp.ok ? "Handbook ready" : "Handbook unavailable");
+    const healthResp = await fetchWithTimeout("/api/health");
+    const healthData = healthResp.ok ? await healthResp.json().catch(() => null) : null;
+    const ok = Boolean(healthResp.ok && healthData && healthData.handbook_loaded === true);
+    setHealthStatus(ok, ok ? "Handbook ready" : "Handbook unavailable");
   } catch (_err) {
     setHealthStatus(false, "Service offline");
   }
