@@ -116,7 +116,20 @@ function loadSessionMessages() {
 
 function setMobileNavOpen(open) {
   sidebar.classList.toggle("is-open", open);
-  sidebarBackdrop.hidden = !open;
+  openSidebarBtn.setAttribute("aria-expanded", String(open));
+  sidebarBackdrop.hidden = !(open || infoPanel.classList.contains("is-open-mobile"));
+  if (open) {
+    closeSidebarBtn.focus();
+  }
+}
+
+function setMobileInfoOpen(open) {
+  infoPanel.classList.toggle("is-open-mobile", open);
+  toggleInfoBtn.setAttribute("aria-expanded", String(open));
+  sidebarBackdrop.hidden = !(open || sidebar.classList.contains("is-open"));
+  if (open) {
+    closeInfoBtn.focus();
+  }
 }
 
 function setActiveView(viewName) {
@@ -175,6 +188,7 @@ function renderMessageElement(msg) {
   if (msg.role === "user") {
     const row = createEl("div", "message-row is-user");
     row.append(
+      createEl("div", "message-role", "You"),
       createEl("div", "message-bubble", msg.text),
       createEl("div", "message-footer", msg.time)
     );
@@ -192,7 +206,12 @@ function renderMessageElement(msg) {
       saveSessionMessages();
       enqueueQuestion(msg.failedQuestion, false);
     });
-    row.append(bubble, retry, createEl("div", "message-footer", msg.time));
+    row.append(
+      createEl("div", "message-role", "HR Assistant"),
+      bubble,
+      retry,
+      createEl("div", "message-footer", msg.time)
+    );
     return row;
   }
 
@@ -225,7 +244,7 @@ function renderMessageElement(msg) {
   }
 
   footer.appendChild(createEl("span", "", msg.time));
-  row.append(bubble, footer);
+  row.append(createEl("div", "message-role", "HR Assistant"), bubble, footer);
   return row;
 }
 
@@ -399,7 +418,9 @@ function renderMarkdownBlocks(container, text) {
           tbody.appendChild(tr);
         }
         table.appendChild(tbody);
-        container.appendChild(table);
+        const scrollWrap = createEl("div", "table-scroll");
+        scrollWrap.appendChild(table);
+        container.appendChild(scrollWrap);
       }
       continue;
     }
@@ -573,9 +594,20 @@ function renderHandbookToc(filterText, autoSelect = false) {
   handbookMatchCount.textContent = `${matchCount} section${matchCount === 1 ? "" : "s"}`;
 
   if (!matchCount) {
-    handbookReader.replaceChildren(
-      createEl("p", "muted-text", "No section headings match your search.")
+    const emptyBox = createEl("div", "empty-state");
+    const clearSearchBtn = createEl("button", "btn-outline empty-retry-btn", "Clear search");
+    clearSearchBtn.type = "button";
+    clearSearchBtn.addEventListener("click", () => {
+      handbookSearch.value = "";
+      renderHandbookToc("", true);
+      handbookSearch.focus();
+    });
+    emptyBox.append(
+      createEl("h2", "", "No matching sections"),
+      createEl("p", "", "No section headings match your search filter."),
+      clearSearchBtn
     );
+    handbookReader.replaceChildren(emptyBox);
     return;
   }
 
@@ -717,14 +749,20 @@ handbookSearch.addEventListener("input", () => {
 });
 
 openSidebarBtn.addEventListener("click", () => setMobileNavOpen(true));
-closeSidebarBtn.addEventListener("click", () => setMobileNavOpen(false));
-sidebarBackdrop.addEventListener("click", () => setMobileNavOpen(false));
+closeSidebarBtn.addEventListener("click", () => {
+  setMobileNavOpen(false);
+  openSidebarBtn.focus();
+});
+sidebarBackdrop.addEventListener("click", () => {
+  setMobileNavOpen(false);
+  setMobileInfoOpen(false);
+});
 
 toggleInfoBtn.addEventListener("click", () => {
   const isCompact = window.innerWidth <= 1080;
   if (isCompact) {
-    const open = infoPanel.classList.toggle("is-open-mobile");
-    toggleInfoBtn.setAttribute("aria-expanded", String(open));
+    const nextOpen = !infoPanel.classList.contains("is-open-mobile");
+    setMobileInfoOpen(nextOpen);
   } else {
     const collapsed = infoPanel.classList.toggle("is-collapsed");
     toggleInfoBtn.setAttribute("aria-expanded", String(!collapsed));
@@ -732,18 +770,25 @@ toggleInfoBtn.addEventListener("click", () => {
 });
 
 closeInfoBtn.addEventListener("click", () => {
-  infoPanel.classList.remove("is-open-mobile");
-  toggleInfoBtn.setAttribute("aria-expanded", "false");
+  setMobileInfoOpen(false);
+  toggleInfoBtn.focus();
 });
 
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
-    setMobileNavOpen(false);
-    infoPanel.classList.remove("is-open-mobile");
+    if (sidebar.classList.contains("is-open")) {
+      setMobileNavOpen(false);
+      openSidebarBtn.focus();
+    }
+    if (infoPanel.classList.contains("is-open-mobile")) {
+      setMobileInfoOpen(false);
+      toggleInfoBtn.focus();
+    }
   }
 });
 
 document.addEventListener("DOMContentLoaded", () => {
+  toggleInfoBtn.setAttribute("aria-expanded", String(window.innerWidth > 1080));
   updateSendButtonState();
   initializePortal();
 });
