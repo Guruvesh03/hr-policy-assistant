@@ -23,9 +23,9 @@ _MAX_TRACKED_CLIENTS = 1024
 def _client_key(request: Request) -> str:
     """Identify caller for rate limiting without trusting spoofed headers by default."""
     if os.environ.get("TRUST_PROXY_HEADERS", "").lower() in {"1", "true", "yes"}:
-        forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
-        if forwarded:
-            return forwarded
+        parts = [ip.strip() for ip in request.headers.get("x-forwarded-for", "").split(",") if ip.strip()]
+        if parts:
+            return parts[-1]
     return request.client.host if request.client else "unknown"
 
 

@@ -221,6 +221,19 @@ def test_request_size_limit_and_rate_limit(api_handbook, monkeypatch):
     assert client.post("/api/chat", json={"question": "What is the remote work policy for WFH?"}).status_code == 429
 
 
+def test_proxy_rate_limit_uses_rightmost_forwarded_ip(api_handbook, monkeypatch):
+    client = TestClient(app)
+    monkeypatch.setenv("TRUST_PROXY_HEADERS", "true")
+    monkeypatch.setenv("RATE_LIMIT_MAX", "2")
+    monkeypatch.setenv("RATE_LIMIT_WINDOW_SEC", "60")
+
+    q = {"question": "What is the remote work policy for WFH?"}
+    assert client.post("/api/chat", json=q, headers={"X-Forwarded-For": "198.51.100.1, 203.0.113.9"}).status_code == 200
+    assert client.post("/api/chat", json=q, headers={"X-Forwarded-For": "198.51.100.2, 203.0.113.9"}).status_code == 200
+    assert client.post("/api/chat", json=q, headers={"X-Forwarded-For": "198.51.100.3, 203.0.113.9"}).status_code == 429
+    assert client.post("/api/chat", json=q, headers={"X-Forwarded-For": "198.51.100.3, 203.0.113.10"}).status_code == 200
+
+
 def test_chat_respects_changing_handbook_path(tmp_path, monkeypatch):
     hb1 = tmp_path / "hb1.md"
     hb1.write_text(API_HANDBOOK, encoding="utf-8")
