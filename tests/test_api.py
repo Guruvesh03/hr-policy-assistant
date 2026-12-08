@@ -85,6 +85,8 @@ def test_frontend_assets_and_mobile_accessibility_markup(api_handbook):
 
     css_resp = client.get("/static/styles.css")
     assert css_resp.status_code == 200
+    assert "[hidden]" in css_resp.text
+    assert "display: none !important;" in css_resp.text
     assert "@media (max-width: 1080px)" in css_resp.text
     assert "@media (max-width: 820px)" in css_resp.text
 
