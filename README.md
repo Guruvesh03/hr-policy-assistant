@@ -137,9 +137,9 @@ Company handbooks contain dozens of chapters, tables, exceptions, and superseded
 ### Technology stack
 
 - **Language:** Python 3.10+ (tested on Python 3.13.15; target Render runtime Python 3.11.9)
-- **Backend:** `fastapi==0.165.2`, `uvicorn==0.56.0`, `pydantic==2.14.4`
+- **Runtime dependencies (in `requirements.txt`):** `fastapi==0.165.2`, `uvicorn==0.56.0`, `pydantic==2.14.4` (retrieval core `assistant/` uses Python standard library only)
+- **Development / testing dependencies (also pinned in `requirements.txt`):** `pytest==9.2.0` (test runner), `httpx==0.29.0` (required by `fastapi.testclient.TestClient` in `tests/test_api.py`)
 - **Frontend:** HTML5, CSS3, Vanilla JavaScript, inline Lucide SVG icons
-- **Testing & HTTP client:** `pytest==9.2.0`, `httpx==0.29.0`
 
 ### Directory structure
 
@@ -220,11 +220,17 @@ Company handbooks contain dozens of chapters, tables, exceptions, and superseded
    cd hr-policy-assistant
    ```
 2. **Create and activate a virtual environment:**
-   ```powershell
-   python -m venv .venv
-   .venv\Scripts\activate
-   ```
-   *(If PowerShell blocks `Activate.ps1`, run `.venv\Scripts\python.exe` directly instead of activating.)*
+   - **Command Prompt (`cmd.exe`):**
+     ```bat
+     python -m venv .venv
+     .venv\Scripts\activate.bat
+     ```
+   - **PowerShell:**
+     ```powershell
+     python -m venv .venv
+     .venv\Scripts\Activate.ps1
+     ```
+   *(If PowerShell blocks `Activate.ps1` due to execution policy, skip activation and prefix commands with `.venv\Scripts\python.exe -m ...`, e.g., `.venv\Scripts\python.exe -m pip install -r requirements.txt`.)*
 3. **Install pinned dependencies:**
    ```powershell
    pip install -r requirements.txt
