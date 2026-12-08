@@ -2,6 +2,11 @@
 
 Web-based HR policy assistant built for the AZ4C Campus Challenge (Level 4). Employees can ask natural-language questions about company policies, read answers drawn only from the active employee handbook with section citations, or browse the handbook directly.
 
+## Project Demo
+
+- **Video Walkthrough:** [Watch Project Demonstration](https://youtu.be/It0XuQM8ubU)
+- **Live Application:** [Open Live HR Policy Assistant](https://hr-policy-assistant-x6ov.onrender.com/) (`https://hr-policy-assistant-x6ov.onrender.com/`)
+
 ## Problem being solved
 
 Company handbooks often span dozens of chapters, dense tables, exceptions, and outdated policies tucked into appendices. When employees ask routine questions about leave, reimbursements, or notice periods, searching manually is slow—and guessing or quoting an obsolete rule causes real policy errors.
@@ -139,7 +144,7 @@ This project addresses the AZ4C Level 4 requirements as follows:
 - **Handbook-only grounding:** Every answer is extracted directly from the active handbook via `load_handbook()` rather than hardcoded responses or general model knowledge.
 - **Section citation and refusal:** Matched answers cite the originating section heading, while uncovered questions and stripped prompt-injection attempts return `"The handbook does not cover this. Please ask HR."` (`section: None`).
 - **Generalization and independent tests:** Evaluated against both the generated challenge handbook and temporary synthetic handbooks with altered numbers in [tests/test_qa.py](tests/test_qa.py) and [tests/test_api.py](tests/test_api.py).
-- **Research and demonstration:** Documented the baseline vs. BM25 study in [RESEARCH.md](RESEARCH.md) and prepared an under-5-minute walkthrough plan *(video link to be added after upload: `[Add unlisted walkthrough video URL here]`)*.
+- **Research and demonstration:** Documented the baseline vs. BM25 study in [RESEARCH.md](RESEARCH.md) and recorded a project walkthrough video ([Watch Project Demonstration](https://youtu.be/It0XuQM8ubU)).
 
 ## Research and testing summary
 
