@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request, Response
@@ -11,13 +12,28 @@ from fastapi.staticfiles import StaticFiles
 from app.routes.chat import router as chat_router
 from app.routes.handbook import router as handbook_router
 from app.routes.health import router as health_router
+from app.services.assistant_service import check_handbook_ready
 
 logger = logging.getLogger("app.main")
 ROOT = Path(__file__).resolve().parents[1]
 STATIC_DIR = ROOT / "static"
 MAX_REQUEST_BYTES = 8192
 
-app = FastAPI(title="HR Policy Assistant", version="1.0.0")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Log handbook readiness at startup so misconfigured deployments surface clearly in server logs."""
+    if check_handbook_ready():
+        logger.info("startup_handbook_ready")
+    else:
+        logger.warning(
+            "startup_handbook_missing: Configure HANDBOOK_PATH (for example data/demo_handbook.md) "
+            "or generate data/handbook.md before serving traffic."
+        )
+    yield
+
+
+app = FastAPI(title="HR Policy Assistant", version="1.0.0", lifespan=lifespan)
 app.include_router(health_router)
 app.include_router(chat_router)
 app.include_router(handbook_router)

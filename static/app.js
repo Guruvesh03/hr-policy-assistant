@@ -1,7 +1,7 @@
 "use strict";
 
 const SESSION_KEY = "hr_assistant_session_chat";
-const REQUEST_TIMEOUT_MS = 45000;
+const REQUEST_TIMEOUT_MS = 65000;
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
   const controller = new AbortController();
