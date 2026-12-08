@@ -132,7 +132,7 @@ Company handbooks contain dozens of chapters, tables, exceptions, and superseded
 
 - **`assistant/` (core retrieval engine):** Preserved challenge interface (`handbook_path`, `load_handbook`, `answer`) backed by `assistant/retrieval.py` with `(resolved_path, mtime_ns)` index caching.
 - **`app/` (FastAPI web layer):** Thin REST layer (`app/main.py`, `app/routes/`, `app/schemas/`, `app/services/assistant_service.py`) wrapping `answer()` and `load_handbook()` under a `threading.Lock`, with zero duplicated BM25 or refusal logic.
-- **`static/` (frontend):** Single-page HTML5, CSS3, and Vanilla JS UI using relative `/api/*` paths, inline Lucide SVG icons, strict `textContent` DOM rendering, and 45-second `AbortController` request timeouts.
+- **`static/` (frontend):** Single-page HTML5, CSS3, and Vanilla JS UI using relative `/api/*` paths, inline Lucide SVG icons, strict `textContent` DOM rendering, and 65-second `AbortController` request timeouts.
 
 ### Technology stack
 
@@ -283,7 +283,8 @@ The repository is configured for a single **Render Free Web Service** (`$0/month
 6. **Confirm Free plan:** Confirm the service plan is set to **Free** (`plan: free`).
 7. **Create the service:** Click **Apply** / create the Blueprint Web Service.
 8. **Wait for build and deployment:** Wait for Render to install dependencies from `requirements.txt`, start Uvicorn on `0.0.0.0:$PORT`, and pass the `/api/health` check (`{"status":"healthy","handbook_loaded":true}`).
-9. **Open the generated `onrender.com` URL:** Open the `.onrender.com` URL assigned by Render once deployment finishes *(no live URL is invented or deployed yet; verify `/api/health` and `/` after creation)*.
+9. **Open the generated `onrender.com` URL:** Verify `/api/health` returns `{"status":"healthy","handbook_loaded":true}` and `/` loads the HR Assistant portal.
+   - **Verified live deployment URL:** `https://hr-policy-assistant-x6ov.onrender.com/`
 
 ### Known limitations
 
