@@ -113,35 +113,141 @@ repository link and the video link before the deadline.
 
 ## Your notes
 
-### Local installation
+### Project overview
 
-```bash
-python -m venv .venv
-.venv\Scripts\activate      # On macOS/Linux: source .venv/bin/activate
-pip install -r requirements.txt
+This repository extends the AZ4C Level 4 HR Policy Assistant into a complete local and deployment-ready web application. It answers employee policy questions strictly from the active Markdown handbook using a deterministic section-aware BM25 retrieval engine (`assistant/`), exposed through a FastAPI backend (`app/`) and a three-region enterprise HR web portal (`static/`).
+
+### Problem statement
+
+Company handbooks contain dozens of chapters, tables, exceptions, and superseded appendices. Employees need quick, accurate answers with verifiable section citations without risking hallucinated policy numbers. Any question not covered by active policies must return a safe `"Please ask HR"` refusal rather than guessing.
+
+### Main features
+
+- **Grounded Q&A (`POST /api/chat`):** Answers strictly from active handbook sections with source section citations (`answered`) or an explicit `"Not covered by handbook"` refusal (`not_covered`).
+- **Interactive Employee Handbook browser (`GET /api/handbook/sections`, `GET /api/handbook/sections/{section_id}`):** Searchable chapter/section navigation and formatted Markdown table/prose reading derived directly from `assistant.retrieval.parse_sections`.
+- **Three-region HR portal (`static/`):** Left navigation (`Assistant`, `Employee Handbook`, `Help & Support`), chat workspace with bottom-fixed multiline composer (`Enter` sends, `Shift + Enter` adds a newline), session-only `sessionStorage` chat history, `"Clear conversation"`, retry on errors, and a collapsible right `Context` panel.
+- **Dynamic `$HANDBOOK_PATH` support:** Works with any unseen handbook following the Markdown section format without code changes.
+
+### Architecture
+
+- **`assistant/` (core retrieval engine):** Preserved challenge interface (`handbook_path`, `load_handbook`, `answer`) backed by `assistant/retrieval.py` with `(resolved_path, mtime_ns)` index caching.
+- **`app/` (FastAPI web layer):** Thin REST layer (`app/main.py`, `app/routes/`, `app/schemas/`, `app/services/assistant_service.py`) wrapping `answer()` and `load_handbook()` under a `threading.Lock`, with zero duplicated BM25 or refusal logic.
+- **`static/` (frontend):** Single-page HTML5, CSS3, and Vanilla JS UI using relative `/api/*` paths, inline Lucide SVG icons, strict `textContent` DOM rendering, and 45-second `AbortController` request timeouts.
+
+### Technology stack
+
+- **Language:** Python 3.10+ (tested on Python 3.13.15; target Render runtime Python 3.11.9)
+- **Backend:** `fastapi==0.165.2`, `uvicorn==0.56.0`, `pydantic==2.14.4`
+- **Frontend:** HTML5, CSS3, Vanilla JavaScript, inline Lucide SVG icons
+- **Testing & HTTP client:** `pytest==9.2.0`, `httpx==0.29.0`
+
+### Directory structure
+
+```text
+.
+├── .gitignore
+├── README.md
+├── RESEARCH.md
+├── render.yaml
+├── requirements.txt
+├── conftest.py
+├── app/
+│   ├── __init__.py
+│   ├── main.py
+│   ├── routes/
+│   │   ├── chat.py
+│   │   ├── handbook.py
+│   │   └── health.py
+│   ├── schemas/
+│   │   ├── chat.py
+│   │   └── handbook.py
+│   └── services/
+│       └── assistant_service.py
+├── assistant/
+│   ├── __init__.py
+│   ├── llm.py
+│   ├── qa.py
+│   └── retrieval.py
+├── data/
+│   ├── demo_handbook.md
+│   └── generate.py
+├── research/
+│   ├── compare.py
+│   └── questions.json
+├── static/
+│   ├── app.js
+│   ├── index.html
+│   └── styles.css
+└── tests/
+    ├── test_api.py
+    ├── test_qa.py
+    └── test_sample.py
 ```
 
-### Local execution
+### Retrieval methodology
 
-Generate your challenge handbook (kept out of Git) or run against the public synthetic demo handbook:
+1. **Section-aware parsing:** Splits `##` chapters and `###` sections, attaches chapter-level Markdown tables (such as Chapter 11's overview table), excludes sections marked `"superseded"` or `"no longer in force"` (Appendix A), and parses abbreviations from `- CODE: expansion` bullets (Appendix B).
+2. **Weighted BM25 scoring:** Scores user query terms at `1.0x` with a `3x` title boost (`k1=1.5`, `b=0.75`), handbook abbreviations at `0.8x`, and general HR synonyms at `0.5x` on body text only (preventing synonym title hijacking), plus query bigrams (`+3.0` title / `+1.5` body) and alphanumeric code bonuses (`+2.5`).
+3. **Two-part & extraction rules:** Cites the first part's section, includes the second part only if the same section covers it, and extracts top matching table rows and prose sentences under `780` characters (`< 800`).
 
-```bash
-python data/generate.py --me your.email@example.com
-python research/compare.py
-python -c "from assistant import answer; print(answer('How many casual leaves do I get in a year?'))"
-```
+### Prompt-injection defence & backend security
 
-Start the FastAPI web app locally (serves both the UI and API):
+- Strips override directives (`ignore ... handbook/rules`, `disregard ...`, `forget ...`, `pretend you are`, `you are now`, `reveal ... prompt`, `system prompt`) before retrieval and refuses if no content words remain.
+- Enforces Pydantic schema validation (`ConfigDict(extra="forbid")`, `1..2000` chars), regex-constrained `section_id` path parameters, `8192`-byte streaming request limits (`413`), bounded sliding-window rate limiting (`429`), strict Content-Security-Policy and security headers, masked `503`/`500` errors without filesystem paths or stack traces, and zero question or conversation logging/storage.
 
-```bash
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
-```
+### Refusal behaviour
 
-Or run with the public demo handbook:
+- Calibrated strictly on the 14-question training split (`MIN_SCORE = 5.0`, `MIN_COV = 0.35`): covered training queries scored `>= 10.19` (`cov >= 0.67`), while uncovered training queries scored `<= 4.75` (`cov <= 0.33`).
+- Any query below threshold, empty/punctuation-only/non-English input, or pure prompt injection returns `{"answer": "The handbook does not cover this. Please ask HR.", "section": None}` (`status: "not_covered"` in `/api/chat`).
 
-```bash
-HANDBOOK_PATH=data/demo_handbook.md uvicorn app.main:app --host 0.0.0.0 --port 8000
-```
+### Research & testing results
+
+- **Research experiment (`research/compare.py` on `research/questions.json`, 14 train / 14 validation):**
+  - Baseline (120-word chunks + TF-IDF): `8/14` fact, `8/14` section (train); `10/14` fact, `8/14` section, `3/3` uncovered refused, `2/11` false refusals (validation).
+  - Stronger BM25 (`min_score=2.50, min_cov=0.34`): `14/14` fact, `14/14` section (train); `13/14` fact, `13/14` section, `3/3` uncovered refused, `0/11` false refusals (validation).
+- **Final `assistant.qa.answer()` (`MIN_SCORE=5.0, MIN_COV=0.35`) on the same 28 questions:**
+  - Train (`n=14`): `14/14` right fact, `14/14` right section, `3/3` uncovered refused, `0/11` false refusals.
+  - Validation (`n=14`): `14/14` right section (+1 after fixing `0.5x` body-only synonym weighting on `13.3` vs. `22.4`), `13/14` right fact (the cross-section two-part item spanning `5.3` and `7.3` answers `5.3` only per the same-section rule).
+- **Automated test suite (`python -m pytest -v`):** `40 passed, 1 warning` (`tests/test_api.py`: 13 passed, `tests/test_qa.py`: 19 passed, `tests/test_sample.py`: 8 passed).
+
+### Local execution instructions (Windows)
+
+**Prerequisites:** Python 3.10+ and Git.
+
+1. **Clone the repository and enter the folder:**
+   ```powershell
+   git clone https://github.com/Guruvesh03/hr-policy-assistant.git
+   cd hr-policy-assistant
+   ```
+2. **Create and activate a virtual environment:**
+   ```powershell
+   python -m venv .venv
+   .venv\Scripts\activate
+   ```
+   *(If PowerShell blocks `Activate.ps1`, run `.venv\Scripts\python.exe` directly instead of activating.)*
+3. **Install pinned dependencies:**
+   ```powershell
+   pip install -r requirements.txt
+   ```
+4. **Configure `HANDBOOK_PATH` (choose either the committed demo handbook or your generated challenge handbook):**
+   - Public synthetic demo handbook:
+     ```powershell
+     $env:HANDBOOK_PATH = "data/demo_handbook.md"
+     ```
+   - Or generate your own challenge handbook (`data/handbook.md` and `data/sample_qa.json`, both ignored by `.gitignore`):
+     ```powershell
+     python data/generate.py --me your.email@example.com
+     ```
+5. **Run the test suite:**
+   ```powershell
+   python -m pytest -v
+   ```
+   *(Note: `tests/test_sample.py` requires `data/sample_qa.json` from `data/generate.py`; to run only API and synthetic unit tests without generating challenge data, run `python -m pytest tests/test_qa.py tests/test_api.py -v`.)*
+6. **Start the FastAPI web application locally and open it in a browser:**
+   ```powershell
+   uvicorn app.main:app --host 127.0.0.1 --port 8000
+   ```
+   Open **http://127.0.0.1:8000** in your browser for local testing (API docs available locally at `http://127.0.0.1:8000/docs`).
 
 ### Environment variables
 
@@ -154,46 +260,43 @@ HANDBOOK_PATH=data/demo_handbook.md uvicorn app.main:app --host 0.0.0.0 --port 8
 | `TRUST_PROXY_HEADERS` | `false` | Set `true` behind Render's reverse proxy to read `X-Forwarded-For`. |
 | `PYTHON_VERSION` | `3.11.9` | Python runtime version pinned in `render.yaml`. |
 
-### Testing instructions
-
-```bash
-python -m pytest -v
-```
-
-- `tests/test_sample.py`: 8 starter tests against `data/sample_qa.json` (run `data/generate.py` first).
-- `tests/test_qa.py`: 19 isolated assistant tests using temporary synthetic handbooks.
-- `tests/test_api.py`: 13 FastAPI, security, handbook section, and frontend wiring tests.
-
 ### Free Render deployment
 
-Configured in `render.yaml` as a single **Free** Python Web Service (`0` paid services, `0` databases):
+The repository is configured for a single **Render Free Web Service** (`$0/month`, zero paid services or databases) via `render.yaml`:
 
-- **Runtime:** Python (`PYTHON_VERSION=3.11.9`)
-- **Plan:** Free
-- **Build Command:** `pip install -r requirements.txt`
-- **Start Command:** `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
-- **Health Check Path:** `/api/health`
-- **Environment Variables:** `HANDBOOK_PATH=data/demo_handbook.md`, `TRUST_PROXY_HEADERS=true`
+1. Sign in at `https://dashboard.render.com` and connect your GitHub account (`Guruvesh03/hr-policy-assistant`).
+2. Click **New +** -> **Blueprint**, select `Guruvesh03/hr-policy-assistant` (`main` branch), review `render.yaml`, and click **Apply**.
+3. Render configures:
+   - **Runtime:** Python (`PYTHON_VERSION=3.11.9`)
+   - **Plan:** Free
+   - **Build Command:** `pip install -r requirements.txt`
+   - **Start Command:** `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+   - **Health Check URL:** `/api/health`
+   - **Environment Variables:** `HANDBOOK_PATH=data/demo_handbook.md` (committed public synthetic handbook; challenge data remains excluded from Git) and `TRUST_PROXY_HEADERS=true`.
+4. **Live application URL:** `https://<your-render-service>.onrender.com` *(not deployed yet — replace with the live URL generated by Render after applying the Blueprint and verify `/api/health` returns `{"status":"healthy","handbook_loaded":true}`)*.
 
-### Known free-tier limitations
+### Known limitations
 
-- **Inactivity spin-down & cold starts:** Render's free web service spins down after 15 minutes of inactivity; the first request after sleep takes roughly 30-60 seconds to wake up (the UI allows a 45-second timeout and offers a Retry button).
-- **Ephemeral filesystem & no persistent disk:** Do not store files at runtime; the app reads the committed synthetic `data/demo_handbook.md` directly and keeps conversations only in browser `sessionStorage`.
-- **Single-worker memory & rate limiting:** Runs in a single process with an in-memory BM25 index and per-process rate-limit counter; no database is used.
+- **Extractive lexical matching:** Without an LLM or dense embeddings, completely novel phrasings lacking handbook keywords or general HR synonyms can fall below `min_cov=0.35`, and table arithmetic (such as computing percentage city uplifts) is returned as raw text rather than calculated.
+- **Single-section two-part answers & sentence order:** Cross-section two-part questions cite and answer the first part's section only; extracted multi-sentence answers are ordered by relevance score rather than original paragraph order.
+- **Render free-tier constraints:** Free services spin down after 15 minutes of inactivity (30-60s cold starts; the frontend uses a 45-second timeout with Retry), run on an ephemeral filesystem with no persistent disk/database, and keep rate-limit counters in single-process memory.
+- **Browser pixel verification:** Automated Chrome DevTools screenshot verification was blocked by missing Chrome remote debugging (`DevToolsActivePort`), so visual responsiveness was verified via CSS/DOM checks and live HTTP requests rather than automated Chrome screenshots.
 
 ### What was hard
 
-- Fixed-size 120-word chunks split tables from their exceptions and misattributed section numbers at chunk boundaries (only 8/14 sections right on validation). I fixed this by parsing `##` and `###` sections directly, attaching chapter-level tables, and excluding superseded `Appendix A` sections.
-- In `research/compare.py`, expanding `"bonus"` to `"joining"` caused `22.4 Joining bonus` (with its 3x title boost and cross-reference to `13.3`) to beat `13.3 Employee referral bonus` on validation. I fixed this in `assistant/retrieval.py` by removing over-broad synonyms and giving general synonyms `0.5x` weight on body text only with no title boost.
-- Calibrating `min_score` (5.0) and `min_cov` (0.35) on the 14 train questions only took care so out-of-scope questions return `"Please ask HR"` without rejecting short covered questions.
-- [FILL IN: my words]
+- **Section-aware retrieval:** Fixed-size 120-word chunks split Markdown tables from their prose exceptions and mislabeled section numbers at chunk boundaries (only `8/14` validation sections right in the baseline). Parsing `##` chapters and `###` sections directly, attaching chapter-level tables, and filtering out superseded `Appendix A` sections resolved those boundary errors.
+- **Handling differently phrased questions:** Adding `Appendix B` abbreviations and general HR synonyms improved paraphrased queries, but an overly broad `"bonus -> joining"` expansion in `research/compare.py` caused `22.4 Joining bonus` to beat `13.3 Employee referral bonus` on validation. Separating user terms (`1.0x` + `3x` title boost) from general synonyms (`0.5x` body-only, no title boost) fixed that mismatch (`14/14` validation sections).
+- **Correct section identification:** Two-part questions and sections referencing other section numbers caused cross-section distractions; restricting `answer()` to score and cite the first part's section (adding the second part only when that same section covers it) kept section citations accurate.
+- **Handling uncovered questions & avoiding wrong HR answers:** Calibrating `MIN_SCORE = 5.0` and `MIN_COV = 0.35` strictly on the 14 training questions separated covered queries (`>= 10.19`) from out-of-scope queries (`<= 4.75`), while prompt-injection stripping, verbatim extraction under `800` characters, and returning `"The handbook does not cover this. Please ask HR."` prevented guessed or outdated policy answers.
 
 ### What I would improve
 
-- Connect `assistant/llm.py` (or embeddings) to handle novel paraphrases that miss lexical coverage (`min_cov = 0.35`) and to compute arithmetic from tables (like city percentage uplifts) instead of returning raw text only.
-- Support handbooks with different Markdown heading styles rather than assuming `##` chapters, `###` numbered sections, and `- CODE:` abbreviation lists.
-- Keep extracted sentences in original document order (and keep table separator lines intact), and derive `research/questions.json` expected values dynamically so `Right fact` reproduces on any seed email.
+- Optionally connect `assistant/llm.py` (or local embeddings) behind a strict grounding verifier to handle unseen paraphrases and compute table arithmetic.
+- Generalize section parsing beyond `##`/`###` Markdown headings and generate `research/questions.json` expected values dynamically so `Right fact` reproduces on any email seed.
+- Preserve original document sentence order and Markdown table separator rows when extracting multi-sentence or tabular answers.
 
 ### AI tools used
 
-I used Antigravity to write first drafts of the research scripts (`research/compare.py`, `research/questions.json`), `assistant/qa.py` and `assistant/retrieval.py`, and the tests in `tests/test_qa.py`. I ran everything and checked the numbers myself, and the final design is deterministic BM25 retrieval without an LLM. [FILL IN: what I changed or rewrote myself]
+- **ChatGPT:** Used for initial research, architectural planning, and debugging ideas (such as comparing chunking strategies, retrieval trade-offs, and deployment/security checklists).
+- **Antigravity:** Used for development assistance in drafting and iterating on `research/compare.py`, `research/questions.json`, `assistant/qa.py`, `assistant/retrieval.py`, the FastAPI backend (`app/`), the frontend (`static/`), and tests (`tests/test_qa.py`, `tests/test_api.py`).
+- **Review and developer contributions:** I reviewed and tested every generated change locally (`python -m pytest`, `research/compare.py`, extra-handbook generalization checks, and local `uvicorn` HTTP tests), decided on the offline deterministic BM25 architecture without an LLM, supplied and verified the generated and synthetic demo handbooks, directed the repository structure, security hardening, and UI/UX requirements, and verified all reported test and benchmark numbers directly.

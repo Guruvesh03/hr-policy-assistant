@@ -49,3 +49,10 @@ I chose **Approach 2 (Section-aware + Appendix-A-filtered chunking + weighted BM
 3. **Extractive rather than arithmetic synthesis:** Multi-row table math (such as computing a 15% Mumbai hotel uplift directly instead of stating the table limit + 15% rule) is not computed automatically by sentence extraction.
 
 **What I would try next:** Remove over-broad symmetric synonyms (like `"bonus" -> "joining"`), suppress cross-reference penalties (`see X.Y` / `separate from ... in X.Y`), and refine sentence/row selection before implementing `assistant/qa.py`.
+
+## 6. Final `assistant/qa.py` implementation results (separate from `research/compare.py`)
+
+In [assistant/qa.py](assistant/qa.py) and [assistant/retrieval.py](assistant/retrieval.py), general HR synonyms were weighted `0.5x` on body text only (no title boost, `"bonus -> joining"` removed), thresholds were calibrated on the 14 train questions (`MIN_SCORE = 5.0`, `MIN_COV = 0.35`), and two-part questions were restricted to answering within the first part's section. Running the same 28 questions in [research/questions.json](research/questions.json) through the final `answer()` gave:
+
+- **Train (`n=14`):** `14 / 14` right fact, `14 / 14` right section, `3 / 3` uncovered refused, `0 / 11` false refusals, `14 / 14` under 800 chars.
+- **Validation (`n=14`):** `14 / 14` right section (`+1` vs. `research/compare.py`, resolving `13.3` vs. `22.4`), `13 / 14` right fact (the cross-section two-part question spanning `5.3` and `7.3` cites and answers `5.3` only), `3 / 3` uncovered refused, `0 / 11` false refusals, `14 / 14` under 800 chars.
